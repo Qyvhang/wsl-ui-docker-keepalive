@@ -44,7 +44,7 @@ export interface DockerStore {
   clearError: () => void;
 
   containerAction: (distro: string, id: string, action: ContainerActionName) => Promise<boolean>;
-  removeImage: (distro: string, id: string) => Promise<boolean>;
+  removeImage: (distro: string, id: string, force?: boolean) => Promise<boolean>;
   pruneImages: (distro: string) => Promise<boolean>;
   removeVolume: (distro: string, name: string) => Promise<boolean>;
   pruneVolumes: (distro: string) => Promise<boolean>;
@@ -176,8 +176,8 @@ export const useDockerStore = create<DockerStore>((set, get) => {
         dockerService.containerAction(target, id, action),
       ),
 
-    removeImage: (distro, id) =>
-      perform(`image:remove:${id}`, distro, (target) => dockerService.removeImage(target, id)),
+    removeImage: (distro, id, force = false) =>
+      perform(`image:remove:${id}`, distro, (target) => dockerService.removeImage(target, id, force)),
 
     pruneImages: (distro) =>
       perform("image:prune", distro, async (target) => {

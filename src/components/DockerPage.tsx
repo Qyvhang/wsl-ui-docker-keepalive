@@ -422,13 +422,16 @@ export function DockerPage({ onBack }: DockerPageProps) {
                   askConfirm({
                     title: t("images.deleteTitle"),
                     message: t("images.deleteMessage", {
-                      name: image.repoTags[0] ?? shortId(image.id),
+                      name:
+                        image.repoTags.length > 0
+                          ? image.repoTags.join(", ")
+                          : shortId(image.id),
                     }),
                     confirmLabel: t("action.delete"),
                     danger: true,
                     onConfirm: (dialogDistro) => {
                       setConfirm(null);
-                      void removeImage(dialogDistro, image.repoTags[0] ?? image.id);
+                      void removeImage(dialogDistro, image.id, true);
                     },
                   })
                 }
@@ -627,7 +630,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
         )}
 
         {/* No running distro */}
-        {runningDistros.length === 0 && distributions.length > 0 && (
+        {runningDistros.length === 0 && !distroListLoading && (
           <div className="module-card p-10 text-center max-w-xl mx-auto mt-10" data-testid="docker-empty-distro">
             <ContainerIcon size="xl" className="mx-auto text-theme-text-muted mb-3" />
             <h2 className="text-sm font-semibold text-theme-text-primary mb-1">

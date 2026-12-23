@@ -94,8 +94,8 @@ export const dockerService = {
 
   listImages: (distro: string) => call<DockerImage[]>("docker_list_images", { distro }),
 
-  removeImage: (distro: string, id: string) =>
-    call<void>("docker_remove_image", { distro, id }),
+  removeImage: (distro: string, id: string, force = false) =>
+    call<void>("docker_remove_image", { distro, id, force }),
 
   pruneImages: (distro: string) => call<string>("docker_prune_images", { distro }),
 

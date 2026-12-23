@@ -576,10 +576,14 @@ fn parse_image(image: Value) -> DockerImage {
     }
 }
 
-pub fn remove_image(distro: &str, image: &str) -> Result<(), DockerError> {
+pub fn remove_image(distro: &str, image: &str, force: bool) -> Result<(), DockerError> {
     validate_distro(distro)?;
     validate_image_ref(image)?;
-    run_docker(distro, &["rmi", image])?;
+    if force {
+        run_docker(distro, &["rmi", "-f", image])?;
+    } else {
+        run_docker(distro, &["rmi", image])?;
+    }
     Ok(())
 }
 
@@ -736,10 +740,14 @@ pub async fn docker_list_images(distro: String) -> Result<Vec<DockerImage>, Dock
 }
 
 #[tauri::command]
-pub async fn docker_remove_image(distro: String, id: String) -> Result<(), DockerError> {
+pub async fn docker_remove_image(
+    distro: String,
+    id: String,
+    force: bool,
+) -> Result<(), DockerError> {
     validate_distro(&distro)?;
     validate_image_ref(&id)?;
-    tokio::task::spawn_blocking(move || remove_image(&distro, &id))
+    tokio::task::spawn_blocking(move || remove_image(&distro, &id, force))
         .await
         .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
 }
