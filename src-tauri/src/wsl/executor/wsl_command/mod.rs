@@ -123,6 +123,18 @@ pub trait WslCommandExecutor: Send + Sync {
     /// If `id` is provided, uses `wsl --distribution-id <id>`, otherwise `wsl -d <distro>`
     fn exec_with_timeout(&self, distro: &str, id: Option<&str>, command: &str, timeout_secs: u64) -> Result<CommandOutput, WslError>;
 
+    /// Execute a program inside a distribution without a shell.
+    /// Every argument is passed as its own argv element, so caller-supplied
+    /// values never go through `sh -c` quoting or interpolation.
+    /// If `id` is provided, uses `wsl --distribution-id <id>`, otherwise `wsl -d <distro>`.
+    fn exec_program(
+        &self,
+        distro: &str,
+        id: Option<&str>,
+        program: &str,
+        args: &[&str],
+    ) -> Result<CommandOutput, WslError>;
+
     /// Execute a command inside a distribution as root user.
     /// Uses `wsl -u root` to run commands with root privileges.
     /// Useful for writing to system files like /etc/wsl.conf

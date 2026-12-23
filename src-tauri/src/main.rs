@@ -5,6 +5,7 @@ mod actions;
 mod commands;
 mod constants;
 mod distro_catalog;
+mod docker;
 mod download;
 mod error;
 mod keepalive;
@@ -600,6 +601,19 @@ fn main() {
             // GPU commands
             get_distro_gpu_status,
             check_nvidia_container_toolkit,
+            // Docker commands
+            docker::docker_engine_status,
+            docker::docker_list_containers,
+            docker::docker_container_action,
+            docker::docker_container_logs,
+            docker::docker_list_images,
+            docker::docker_remove_image,
+            docker::docker_prune_images,
+            docker::docker_list_volumes,
+            docker::docker_remove_volume,
+            docker::docker_prune_volumes,
+            docker::docker_list_networks,
+            docker::docker_remove_network,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
