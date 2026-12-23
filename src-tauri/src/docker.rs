@@ -9,6 +9,8 @@
 //! human-readable CLI tables. Detection is per distribution, so the same code
 //! works when several distros run their own Docker daemon.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -186,6 +188,24 @@ fn validate_ref(value: &str, what: &str) -> Result<(), DockerError> {
     Ok(())
 }
 
+/// Image references (IDs, tags, registry paths, digests) contain characters
+/// such as `:`, `/` and `@`, so they cannot use the strict container/volume
+/// charset. Arguments are passed as argv (no shell), so the remaining rule is:
+/// non-empty, bounded, no leading option, no whitespace or control characters.
+fn validate_image_ref(value: &str) -> Result<(), DockerError> {
+    let valid = !value.is_empty()
+        && value.len() <= 512
+        && !value.starts_with('-')
+        && value.chars().all(|c| !c.is_whitespace() && !c.is_control());
+    if !valid {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            format!("invalid image: '{}'", value),
+        ));
+    }
+    Ok(())
+}
+
 fn classify_failure(distro: &str, stderr: &str, stdout: &str) -> DockerError {
     let combined = format!("{}\n{}", stderr, stdout).to_lowercase();
     let message = if stderr.trim().is_empty() {
@@ -194,18 +214,12 @@ fn classify_failure(distro: &str, stderr: &str, stdout: &str) -> DockerError {
         stderr.trim().to_string()
     };
 
-    if combined.contains("no such file or directory")
-        || combined.contains("command not found")
-        || combined.contains("not found")
-    {
-        return DockerError::new(
-            DockerErrorKind::NotInstalled,
-            format!("docker is not installed in '{}'", distro),
-        );
-    }
+    // Daemon/socket problems first: messages like "network foo not found" or
+    // "No such image" must not be misreported as a missing Docker CLI.
     if combined.contains("cannot connect to the docker daemon")
         || combined.contains("is the docker daemon running")
         || combined.contains("failed to connect to the docker daemon")
+        || combined.contains("dial unix /var/run/docker.sock")
     {
         return DockerError::new(
             DockerErrorKind::DaemonUnavailable,
@@ -219,6 +233,17 @@ fn classify_failure(distro: &str, stderr: &str, stdout: &str) -> DockerError {
                 "permission denied for the Docker socket in '{}' (is the user in the docker group?)",
                 distro
             ),
+        );
+    }
+    // Only signals that the executable itself is missing mean "not installed".
+    if combined.contains("command not found")
+        || combined.contains("executable file not found")
+        || combined.contains("docker: not found")
+        || combined.contains("docker: no such file or directory")
+    {
+        return DockerError::new(
+            DockerErrorKind::NotInstalled,
+            format!("docker is not installed in '{}'", distro),
         );
     }
 
@@ -258,24 +283,40 @@ fn run_docker(distro: &str, args: &[&str]) -> Result<String, DockerError> {
 
 fn list_ids(distro: &str, args: &[&str]) -> Result<Vec<String>, DockerError> {
     let stdout = run_docker(distro, args)?;
+    let mut seen = HashSet::new();
     let mut ids = Vec::new();
     for line in stdout.lines() {
         let id = line.trim();
-        if !id.is_empty() && !ids.iter().any(|existing| existing == id) {
+        if !id.is_empty() && seen.insert(id.to_string()) {
             ids.push(id.to_string());
         }
     }
     Ok(ids)
 }
 
+/// Keep each `docker inspect` argv well below the Windows command-line limit.
+const INSPECT_BATCH: usize = 100;
+
 fn inspect(distro: &str, kind: &str, ids: &[String]) -> Result<Vec<Value>, DockerError> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
+    let mut objects = Vec::new();
+    for batch in ids.chunks(INSPECT_BATCH) {
+        let mut args: Vec<&str> = vec!["inspect", "--type", kind];
+        args.extend(batch.iter().map(String::as_str));
+        let output = wsl_executor()
+            .exec_program(distro, None, "docker", &args)
+            .map_err(|error| map_wsl_error(distro, error))?;
+        if !output.success {
+            // An object can disappear between the list call and inspect; the
+            // CLI still prints JSON for the survivors before exiting non-zero.
+            if let Ok(values) = parse_inspect_array(&output.stdout, kind) {
+                objects.extend(values);
+                continue;
+            }
+            return Err(classify_failure(distro, &output.stderr, &output.stdout));
+        }
+        objects.extend(parse_inspect_array(&output.stdout, kind)?);
     }
-    let mut args: Vec<&str> = vec!["inspect", "--type", kind];
-    args.extend(ids.iter().map(String::as_str));
-    let stdout = run_docker(distro, &args)?;
-    parse_inspect_array(&stdout, kind)
+    Ok(objects)
 }
 
 fn parse_inspect_array(stdout: &str, what: &str) -> Result<Vec<Value>, DockerError> {
@@ -510,7 +551,7 @@ fn parse_image(image: Value) -> DockerImage {
 
 pub fn remove_image(distro: &str, image: &str) -> Result<(), DockerError> {
     validate_distro(distro)?;
-    validate_ref(image, "image")?;
+    validate_image_ref(image)?;
     run_docker(distro, &["rmi", image])?;
     Ok(())
 }
@@ -600,11 +641,20 @@ pub fn remove_network(distro: &str, network: &str) -> Result<(), DockerError> {
 // ==================== Tauri commands ====================
 
 #[tauri::command]
-pub async fn docker_engine_status(distro: String) -> Result<DockerEngine, DockerError> {
-    validate_distro(&distro)?;
-    tokio::task::spawn_blocking(move || probe(&distro))
-        .await
-        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))
+pub async fn docker_engine_status(distro: String) -> DockerEngine {
+    let target = distro.clone();
+    match tokio::task::spawn_blocking(move || probe(&target)).await {
+        Ok(engine) => engine,
+        Err(error) => DockerEngine {
+            distro,
+            available: false,
+            server_version: None,
+            error: Some(DockerError::new(
+                DockerErrorKind::CommandFailed,
+                error.to_string(),
+            )),
+        },
+    }
 }
 
 #[tauri::command]
@@ -661,7 +711,7 @@ pub async fn docker_list_images(distro: String) -> Result<Vec<DockerImage>, Dock
 #[tauri::command]
 pub async fn docker_remove_image(distro: String, id: String) -> Result<(), DockerError> {
     validate_distro(&distro)?;
-    validate_ref(&id, "image")?;
+    validate_image_ref(&id)?;
     tokio::task::spawn_blocking(move || remove_image(&distro, &id))
         .await
         .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
@@ -845,5 +895,36 @@ mod tests {
             Some(ContainerAction::Remove)
         );
         assert_eq!(ContainerAction::parse("boom"), None);
+    }
+
+    #[test]
+    fn image_ref_accepts_ids_tags_and_registry_paths() {
+        assert!(validate_image_ref("sha256:6f3a1c2b9d8e").is_ok());
+        assert!(validate_image_ref("nginx:latest").is_ok());
+        assert!(validate_image_ref("ghcr.io/org/app:1.0").is_ok());
+        assert!(validate_image_ref("repo@sha256:0123456789abcdef").is_ok());
+        assert!(validate_image_ref("--force").is_err());
+        assert!(validate_image_ref("image name").is_err());
+        assert!(validate_image_ref("").is_err());
+    }
+
+    #[test]
+    fn docker_missing_signal_is_not_confused_with_lookup_failures() {
+        let missing = classify_failure("Ubuntu", "docker: No such file or directory", "");
+        assert_eq!(missing.kind, DockerErrorKind::NotInstalled);
+
+        let lookup = classify_failure(
+            "Ubuntu",
+            "Error response from daemon: network foo not found",
+            "",
+        );
+        assert_eq!(lookup.kind, DockerErrorKind::CommandFailed);
+
+        let socket = classify_failure(
+            "Ubuntu",
+            "dial unix /var/run/docker.sock: connect: no such file or directory",
+            "",
+        );
+        assert_eq!(socket.kind, DockerErrorKind::DaemonUnavailable);
     }
 }
