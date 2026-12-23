@@ -112,6 +112,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
   const { t, i18n } = useTranslation("docker");
   const distributions = useDistroStore((s) => s.distributions);
   const distroListLoading = useDistroStore((s) => s.isLoading);
+  const fetchDistros = useDistroStore((s) => s.fetchDistros);
   const notifications = useNotificationStore((s) => s.notifications);
   const removeNotification = useNotificationStore((s) => s.removeNotification);
 
@@ -150,13 +151,19 @@ export function DockerPage({ onBack }: DockerPageProps) {
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<DockerError | null>(null);
 
+  // Refresh the WSL distro list when the page opens so distros started outside
+  // the app show up here.
+  useEffect(() => {
+    void fetchDistros(true);
+  }, [fetchDistros]);
+
   // Refresh on entry so revisiting the page always reflects the current engine
   // state, even when the previously selected distro is still available.
   const initialCheckDone = useRef(false);
   useEffect(() => {
     if (runningDistros.length === 0) {
       // While the distro list is still loading, keep the remembered selection.
-      if (distributions.length > 0 && distro) selectDistro(null);
+      if (!distroListLoading && distro) selectDistro(null);
       return;
     }
     if (!distro || !runningDistros.includes(distro)) {
@@ -168,7 +175,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
       initialCheckDone.current = true;
       void refresh();
     }
-  }, [distributions.length, runningDistros, distro, selectDistro, refresh]);
+  }, [distroListLoading, runningDistros, distro, selectDistro, refresh]);
 
   // A dialog opened against the previous distro must not stay open after the
   // selection changes; the resources it names belong to another engine.
@@ -431,7 +438,9 @@ export function DockerPage({ onBack }: DockerPageProps) {
                     danger: true,
                     onConfirm: (dialogDistro) => {
                       setConfirm(null);
-                      void removeImage(dialogDistro, image.id, true);
+                      // Force only when the image has several tags; the
+                      // confirmation lists them all.
+                      void removeImage(dialogDistro, image.id, image.repoTags.length > 1);
                     },
                   })
                 }
