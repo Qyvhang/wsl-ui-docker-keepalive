@@ -6,6 +6,7 @@
     "sync": "Sync",
     "shutdown": "Shutdown",
     "systemTerminal": "Open WSL System Shell",
+    "docker": "Docker containers",
     "help": "Help",
     "settings": "Settings"
   },

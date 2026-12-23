@@ -208,7 +208,7 @@ export function Header({ onOpenSettings, onOpenDocker }: HeaderProps) {
           {onOpenDocker && (
             <IconButton
               icon={<ContainerIcon size="md" />}
-              label="Docker"
+              label={t('button.docker')}
               variant="ghost"
               onClick={onOpenDocker}
               data-testid="docker-button"

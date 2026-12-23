@@ -58,7 +58,8 @@
     "stop": "Stop",
     "restart": "Restart",
     "logs": "Logs",
-    "delete": "Delete"
+    "delete": "Delete",
+    "unpause": "Resume"
   },
   "column": {
     "name": "Name",

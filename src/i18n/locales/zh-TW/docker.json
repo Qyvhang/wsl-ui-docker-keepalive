@@ -58,7 +58,8 @@
     "stop": "停止",
     "restart": "重新啟動",
     "logs": "日誌",
-    "delete": "刪除"
+    "delete": "刪除",
+    "unpause": "繼續執行"
   },
   "column": {
     "name": "名稱",

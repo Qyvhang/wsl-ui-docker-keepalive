@@ -136,11 +136,24 @@ export function DockerPage({ onBack }: DockerPageProps) {
   );
 
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  const [logsTarget, setLogsTarget] = useState<DockerContainer | null>(null);
+  const [logsTarget, setLogsTarget] = useState<{ distro: string; container: DockerContainer } | null>(
+    null,
+  );
   const [logsTail, setLogsTail] = useState(200);
   const [logsData, setLogsData] = useState<DockerLogs | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<DockerError | null>(null);
+
+  // Refresh on entry so revisiting the page always reflects the current engine
+  // state, even when the previously selected distro is still available.
+  useEffect(() => {
+    const state = useDockerStore.getState();
+    if (state.distro && runningDistros.includes(state.distro)) {
+      void state.refresh();
+    }
+    // Only on first mount; the auto-select effect below handles invalid/missing distros.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Keep the selected distro valid as WSL distros start/stop.
   useEffect(() => {
@@ -186,12 +199,12 @@ export function DockerPage({ onBack }: DockerPageProps) {
 
   // Load logs when the modal opens, the tail size changes, or the distro changes.
   useEffect(() => {
-    if (!logsTarget || !distro) return;
+    if (!logsTarget || logsTarget.distro !== distro) return;
     let cancelled = false;
     setLogsLoading(true);
     setLogsError(null);
     dockerService
-      .containerLogs(distro, logsTarget.id, logsTail)
+      .containerLogs(logsTarget.distro, logsTarget.container.id, logsTail)
       .then((data) => {
         if (!cancelled) setLogsData(data);
       })
@@ -207,9 +220,11 @@ export function DockerPage({ onBack }: DockerPageProps) {
   }, [distro, logsTarget, logsTail]);
 
   const openLogs = useCallback((container: DockerContainer) => {
+    const current = useDockerStore.getState().distro;
+    if (!current) return;
     setLogsData(null);
     setLogsError(null);
-    setLogsTarget(container);
+    setLogsTarget({ distro: current, container });
   }, []);
 
   const closeLogs = useCallback(() => setLogsTarget(null), []);
@@ -635,7 +650,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
               className="flex items-center gap-2 text-sm font-semibold text-theme-text-primary"
             >
               <TerminalIcon size="sm" />
-              {logsTarget ? t("logs.title", { name: logsTarget.name }) : ""}
+              {logsTarget ? t("logs.title", { name: logsTarget.container.name }) : ""}
             </h2>
             <IconButton
               icon={<CloseIcon size="sm" />}
@@ -794,7 +809,7 @@ function ContainerCard({
       </div>
 
       <div className="mt-auto flex items-center gap-1.5 border-t border-theme-border-primary pt-3">
-        {container.running ? (
+        {kind === "running" ? (
           <Button
             variant="secondary"
             size="sm"
@@ -804,6 +819,17 @@ function ContainerCard({
             data-testid={`container-stop-${container.name}`}
           >
             {t("action.stop")}
+          </Button>
+        ) : kind === "paused" ? (
+          <Button
+            variant="success"
+            size="sm"
+            disabled={busy}
+            onClick={() => onAction("unpause")}
+            icon={<PlayIcon size="sm" />}
+            data-testid={`container-unpause-${container.name}`}
+          >
+            {t("action.unpause")}
           </Button>
         ) : (
           <Button

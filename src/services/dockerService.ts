@@ -37,11 +37,17 @@ function toKind(value: unknown): DockerErrorKind {
  * a serialised `DockerError` (may arrive as an object or a JSON string).
  */
 export function normalizeDockerError(error: unknown): DockerError {
+  const fallbackMessage = "Docker operation failed";
+
   if (error && typeof error === "object") {
     const candidate = error as { message?: unknown; kind?: unknown };
-    if (typeof candidate.message === "string") {
-      return { kind: toKind(candidate.kind), message: candidate.message };
-    }
+    const message =
+      typeof candidate.message === "string" && candidate.message.trim().length > 0
+        ? candidate.message
+        : typeof candidate.kind === "string"
+          ? candidate.kind
+          : fallbackMessage;
+    return { kind: toKind(candidate.kind), message };
   }
   if (typeof error === "string") {
     try {
@@ -54,7 +60,7 @@ export function normalizeDockerError(error: unknown): DockerError {
     }
     return { kind: "commandFailed", message: error };
   }
-  return { kind: "commandFailed", message: String(error) };
+  return { kind: "commandFailed", message: fallbackMessage };
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {

@@ -1,0 +1,44 @@
+import { describe, it, expect } from "vitest";
+import { normalizeDockerError } from "./dockerService";
+
+describe("normalizeDockerError", () => {
+  it("keeps a structured DockerError intact", () => {
+    expect(normalizeDockerError({ kind: "timeout", message: "slow" })).toEqual({
+      kind: "timeout",
+      message: "slow",
+    });
+  });
+
+  it("falls back to the kind when the message is missing", () => {
+    expect(normalizeDockerError({ kind: "timeout" })).toEqual({
+      kind: "timeout",
+      message: "timeout",
+    });
+  });
+
+  it("maps unknown kinds to commandFailed", () => {
+    expect(normalizeDockerError({ kind: "weird", message: "x" }).kind).toBe("commandFailed");
+  });
+
+  it("handles null and undefined without producing [object Object]", () => {
+    expect(normalizeDockerError(null)).toEqual({
+      kind: "commandFailed",
+      message: "Docker operation failed",
+    });
+    expect(normalizeDockerError(undefined).message).toBe("Docker operation failed");
+  });
+
+  it("parses a JSON string error", () => {
+    expect(normalizeDockerError('{"kind":"permissionDenied","message":"denied"}')).toEqual({
+      kind: "permissionDenied",
+      message: "denied",
+    });
+  });
+
+  it("keeps a plain string error", () => {
+    expect(normalizeDockerError("boom")).toEqual({
+      kind: "commandFailed",
+      message: "boom",
+    });
+  });
+});

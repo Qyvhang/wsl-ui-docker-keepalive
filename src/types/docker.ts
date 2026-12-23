@@ -87,4 +87,4 @@ export interface DockerLogs {
   stderr: string;
 }
 
-export type ContainerActionName = "start" | "stop" | "restart" | "kill" | "remove";
+export type ContainerActionName = "start" | "stop" | "restart" | "kill" | "remove" | "unpause";

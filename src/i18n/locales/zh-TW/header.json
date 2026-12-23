@@ -6,6 +6,7 @@
     "sync": "同步",
     "shutdown": "關閉",
     "systemTerminal": "開啟 WSL 系統終端",
+    "docker": "Docker 容器",
     "help": "說明",
     "settings": "設定"
   },
