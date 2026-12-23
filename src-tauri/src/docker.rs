@@ -24,6 +24,9 @@ use crate::wsl::WslError;
 /// Distro the Docker window should open with (or switch to when it already exists).
 static DOCKER_WINDOW_TARGET: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 
+/// Serialises window creation so two rapid clicks cannot build the same label twice.
+static DOCKER_WINDOW_CREATE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
 const DEFAULT_LOG_TAIL: usize = 200;
 const MAX_LOG_TAIL: usize = 10_000;
 /// Upper bound for each captured stream, so a chatty container cannot send an
@@ -943,6 +946,9 @@ pub async fn docker_remove_network(distro: String, id: String) -> Result<(), Doc
 #[tauri::command]
 pub async fn open_docker_window(app: AppHandle, distro: String) -> Result<(), DockerError> {
     validate_distro(&distro)?;
+    let _create_guard = DOCKER_WINDOW_CREATE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
 
     if let Some(window) = app.get_webview_window("docker") {
         if let Ok(mut target) = DOCKER_WINDOW_TARGET.lock() {

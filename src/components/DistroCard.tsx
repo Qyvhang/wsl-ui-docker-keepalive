@@ -38,12 +38,13 @@ function DistroCardComponent({ distro, index = 0 }: DistroCardProps) {
   const [showNoRdpDialog, setShowNoRdpDialog] = useState(false);
   const [dockerChecking, setDockerChecking] = useState(false);
   const mountedRef = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode runs setup -> cleanup -> setup; restore the flag on setup.
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const isRunning = distro.state === "Running";
   const isCompacting = compactingDistro === distro.name;

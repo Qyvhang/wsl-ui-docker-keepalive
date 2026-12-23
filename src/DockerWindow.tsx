@@ -44,16 +44,21 @@ export function DockerWindow() {
 
     // Subscribe before asking for the initial target so a click that lands
     // while the webview is still loading cannot be missed.
+    let receivedSelection = false;
     const unlisten = listen<string>("docker-select-distro", (event) => {
       const target = event.payload;
       if (!target) return;
+      receivedSelection = true;
       // Already showing this distro: the main window only wants to raise us.
       if (useDockerStore.getState().distro === target) return;
       apply(target);
     });
     void dockerService
       .windowTarget()
-      .then(apply)
+      .then((target) => {
+        // A selection event that arrived first is newer than the initial target.
+        if (!receivedSelection) apply(target);
+      })
       .catch(() => undefined);
 
     return () => {

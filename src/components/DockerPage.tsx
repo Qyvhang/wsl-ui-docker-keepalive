@@ -272,10 +272,9 @@ export function DockerPage() {
     setLogsTarget(null);
   }, []);
 
-  const askConfirm = useCallback((state: Omit<ConfirmState, "distro">) => {
-    const current = useDockerStore.getState().distro;
-    if (!current) return;
-    setConfirm({ ...state, distro: current });
+  const askConfirm = useCallback((targetDistro: string, state: Omit<ConfirmState, "distro">) => {
+    if (!targetDistro || useDockerStore.getState().distro !== targetDistro) return;
+    setConfirm({ ...state, distro: targetDistro });
   }, []);
 
   const doContainerAction = useCallback(
@@ -288,7 +287,7 @@ export function DockerPage() {
   const confirmContainerAction = useCallback(
     (targetDistro: string, container: DockerContainer, action: ContainerActionName) => {
       if (action === "remove") {
-        askConfirm({
+        askConfirm(targetDistro, {
           title: t("containers.deleteTitle"),
           message: t("containers.deleteMessage", { name: container.name }),
           confirmLabel: t("action.delete"),
@@ -356,7 +355,7 @@ export function DockerPage() {
             size="sm"
             disabled={busy}
             onClick={() =>
-              askConfirm({
+              askConfirm(distro ?? "", {
                 title: t("images.pruneTitle"),
                 message: t("images.pruneMessage"),
                 confirmLabel: t("images.prune"),
@@ -376,7 +375,7 @@ export function DockerPage() {
             size="sm"
             disabled={busy}
             onClick={() =>
-              askConfirm({
+              askConfirm(distro ?? "", {
                 title: t("volumes.pruneTitle"),
                 message: t("volumes.pruneMessage"),
                 confirmLabel: t("volumes.prune"),
@@ -410,7 +409,7 @@ export function DockerPage() {
             key={container.id}
             container={container}
             busy={busy}
-            stats={statsByContainer[container.id]}
+            stats={statsByContainer[container.id] ?? statsByContainer[container.name]}
             onAction={(action) => confirmContainerAction(distro, container, action)}
             onLogs={() => openLogs(container)}
             t={t}
@@ -451,7 +450,7 @@ export function DockerPage() {
                 t={t}
                 locale={i18n.language}
                 onDelete={() =>
-                  askConfirm({
+                  askConfirm(distro ?? "", {
                     title: t("images.deleteTitle"),
                     message: t("images.deleteMessage", {
                       name:
@@ -496,7 +495,7 @@ export function DockerPage() {
             t={t}
             locale={i18n.language}
             onDelete={() =>
-              askConfirm({
+              askConfirm(distro ?? "", {
                 title: t("volumes.deleteTitle"),
                 message: t("volumes.deleteMessage", { name: volume.name }),
                 confirmLabel: t("action.delete"),
@@ -532,7 +531,7 @@ export function DockerPage() {
             t={t}
             locale={i18n.language}
             onDelete={() =>
-              askConfirm({
+              askConfirm(distro ?? "", {
                 title: t("networks.deleteTitle"),
                 message: t("networks.deleteMessage", { name: network.name }),
                 confirmLabel: t("action.delete"),
