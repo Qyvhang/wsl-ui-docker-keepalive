@@ -1,8 +1,6 @@
 {
   "title": "حاويات Docker",
   "subtitle": "إدارة محركات Docker التي تعمل داخل توزيعات WSL لديك",
-  "back": "رجوع",
-  "windowClose": "إغلاق النافذة",
   "distro": "التوزيعة",
   "noRunningDistro": "لا توجد توزيعة قيد التشغيل",
   "refresh": "تحديث",

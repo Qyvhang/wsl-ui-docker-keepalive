@@ -1,8 +1,6 @@
 {
   "title": "Contenedores Docker",
   "subtitle": "Administra los motores Docker que se ejecutan dentro de tus distribuciones WSL",
-  "back": "Atrás",
-  "windowClose": "Cerrar ventana",
   "distro": "Distribución",
   "noRunningDistro": "Ninguna distribución en ejecución",
   "refresh": "Actualizar",

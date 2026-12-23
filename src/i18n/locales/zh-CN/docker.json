@@ -1,8 +1,6 @@
 {
   "title": "Docker 容器",
   "subtitle": "管理运行在 WSL 发行版里的 Docker 引擎",
-  "back": "返回",
-  "windowClose": "关闭窗口",
   "distro": "发行版",
   "noRunningDistro": "没有运行中的发行版",
   "refresh": "刷新",

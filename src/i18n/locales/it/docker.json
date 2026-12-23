@@ -1,8 +1,6 @@
 {
   "title": "Container Docker",
   "subtitle": "Gestisci i motori Docker in esecuzione nelle tue distribuzioni WSL",
-  "back": "Indietro",
-  "windowClose": "Chiudi finestra",
   "distro": "Distribuzione",
   "noRunningDistro": "Nessuna distribuzione in esecuzione",
   "refresh": "Aggiorna",

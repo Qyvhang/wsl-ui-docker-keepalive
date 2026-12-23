@@ -29,7 +29,6 @@ import { LoadingSpinner } from "./ui/States";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { NotificationBanner } from "./NotificationBanner";
 import {
-  ChevronLeftIcon,
   CloseIcon,
   ContainerIcon,
   ErrorCircleIcon,
@@ -44,12 +43,6 @@ import {
   TrashIcon,
   WarningIcon,
 } from "./icons";
-
-interface DockerPageProps {
-  onBack: () => void;
-  /** Rendered as the root of the standalone Docker window. */
-  standalone?: boolean;
-}
 
 interface ConfirmState {
   /** The distro this dialog was opened for. */
@@ -111,7 +104,7 @@ function translateHealth(t: TFunction, health: string): string {
 /** Built-in Docker networks cannot be removed. */
 const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
 
-export function DockerPage({ onBack, standalone = false }: DockerPageProps) {
+export function DockerPage() {
   const { t, i18n } = useTranslation("docker");
   const distributions = useDistroStore((s) => s.distributions);
   const distroListLoading = useDistroStore((s) => s.isLoading);
@@ -559,13 +552,6 @@ export function DockerPage({ onBack, standalone = false }: DockerPageProps) {
       {/* Page header */}
       <header className="flex items-center justify-between gap-4 px-6 py-4 border-b border-theme-border-primary bg-theme-bg-secondary/80 backdrop-blur relative">
         <div className="flex items-center gap-3 min-w-0">
-          <IconButton
-            icon={<ChevronLeftIcon size="md" />}
-            label={standalone ? t("windowClose") : t("back")}
-            variant="ghost"
-            onClick={onBack}
-            data-testid="docker-back-button"
-          />
           <div className="p-2 rounded-lg bg-theme-accent-primary/15 text-theme-accent-primary">
             <ContainerIcon size="md" />
           </div>

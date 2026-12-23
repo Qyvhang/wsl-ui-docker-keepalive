@@ -5,7 +5,6 @@
  */
 
 import { useEffect } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { DockerPage } from "./components/DockerPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -29,7 +28,13 @@ export function DockerWindow() {
       .windowTarget()
       .then(apply)
       .catch(() => undefined);
-    const unlisten = listen<string>("docker-select-distro", (event) => apply(event.payload));
+    const unlisten = listen<string>("docker-select-distro", (event) => {
+      const target = event.payload;
+      if (!target) return;
+      // Already showing this distro: the main window only wants to raise us.
+      if (useDockerStore.getState().distro === target) return;
+      apply(target);
+    });
 
     return () => {
       disposed = true;
@@ -37,16 +42,10 @@ export function DockerWindow() {
     };
   }, []);
 
-  const closeWindow = () => {
-    void getCurrentWindow()
-      .close()
-      .catch(() => undefined);
-  };
-
   return (
     <ErrorBoundary>
       <div className="flex h-screen flex-col bg-theme-bg-primary text-theme-text-primary">
-        <DockerPage standalone onBack={closeWindow} />
+        <DockerPage />
       </div>
     </ErrorBoundary>
   );

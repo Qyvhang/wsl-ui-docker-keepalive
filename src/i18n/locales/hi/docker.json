@@ -1,8 +1,6 @@
 {
   "title": "Docker कंटेनर",
   "subtitle": "अपने WSL डिस्ट्रिब्यूशन के अंदर चल रहे Docker इंजन प्रबंधित करें",
-  "back": "वापस",
-  "windowClose": "विंडो बंद करें",
   "distro": "डिस्ट्रो",
   "noRunningDistro": "कोई चल रहा डिस्ट्रो नहीं",
   "refresh": "रीफ़्रेश",

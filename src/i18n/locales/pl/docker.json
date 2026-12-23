@@ -1,8 +1,6 @@
 {
   "title": "Kontenery Docker",
   "subtitle": "Zarządzaj silnikami Docker działającymi w Twoich dystrybucjach WSL",
-  "back": "Wstecz",
-  "windowClose": "Zamknij okno",
   "distro": "Dystrybucja",
   "noRunningDistro": "Brak działającej dystrybucji",
   "refresh": "Odśwież",

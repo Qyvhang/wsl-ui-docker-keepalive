@@ -1,8 +1,6 @@
 {
   "title": "Docker-Container",
   "subtitle": "Verwalten Sie Docker-Engines, die in Ihren WSL-Distributionen laufen",
-  "back": "Zurück",
-  "windowClose": "Fenster schließen",
   "distro": "Distribution",
   "noRunningDistro": "Keine laufende Distribution",
   "refresh": "Aktualisieren",

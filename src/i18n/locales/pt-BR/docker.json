@@ -1,8 +1,6 @@
 {
   "title": "Contêineres Docker",
   "subtitle": "Gerencie os mecanismos Docker em execução nas suas distribuições WSL",
-  "back": "Voltar",
-  "windowClose": "Fechar janela",
   "distro": "Distribuição",
   "noRunningDistro": "Nenhuma distribuição em execução",
   "refresh": "Atualizar",

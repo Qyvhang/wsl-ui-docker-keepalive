@@ -1,8 +1,6 @@
 {
   "title": "Docker コンテナ",
   "subtitle": "WSL ディストリビューション内で実行中の Docker エンジンを管理",
-  "back": "戻る",
-  "windowClose": "ウィンドウを閉じる",
   "distro": "ディストリビューション",
   "noRunningDistro": "実行中のディストリビューションなし",
   "refresh": "更新",

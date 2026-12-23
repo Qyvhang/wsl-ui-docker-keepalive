@@ -931,16 +931,26 @@ pub async fn docker_remove_network(distro: String, id: String) -> Result<(), Doc
 pub async fn open_docker_window(app: AppHandle, distro: String) -> Result<(), DockerError> {
     validate_distro(&distro)?;
 
-    if let Ok(mut target) = DOCKER_WINDOW_TARGET.lock() {
-        *target = Some(distro.clone());
-    }
-
     if let Some(window) = app.get_webview_window("docker") {
+        let already_showing = DOCKER_WINDOW_TARGET
+            .lock()
+            .map(|target| target.as_deref() == Some(distro.as_str()))
+            .unwrap_or(false);
+        if let Ok(mut target) = DOCKER_WINDOW_TARGET.lock() {
+            *target = Some(distro.clone());
+        }
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
-        let _ = window.emit("docker-select-distro", &distro);
+        // Same distro: only bring the window to the front, do not reload it.
+        if !already_showing {
+            let _ = window.emit("docker-select-distro", &distro);
+        }
         return Ok(());
+    }
+
+    if let Ok(mut target) = DOCKER_WINDOW_TARGET.lock() {
+        *target = Some(distro);
     }
 
     WebviewWindowBuilder::new(&app, "docker", WebviewUrl::App("index.html".into()))

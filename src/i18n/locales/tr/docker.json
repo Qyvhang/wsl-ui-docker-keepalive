@@ -1,8 +1,6 @@
 {
   "title": "Docker kapsayıcıları",
   "subtitle": "WSL dağıtımlarınızda çalışan Docker motorlarını yönetin",
-  "back": "Geri",
-  "windowClose": "Pencereyi kapat",
   "distro": "Dağıtım",
   "noRunningDistro": "Çalışan dağıtım yok",
   "refresh": "Yenile",
