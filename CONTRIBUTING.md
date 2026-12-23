@@ -31,6 +31,12 @@ Help us improve the docs:
 
 Fix bugs or implement new features by submitting a pull request.
 
+### Branching model
+
+- `dev` is the integration branch for ongoing development. Create feature/fix branches from `dev` and open pull requests against `dev`.
+- Every pull request must pass the review automation before it is merged: the `Greptile Review` check, the `AI Review` workflow, and the CI checks (`unit-tests (24)`, `unit-tests (26)`, `rust-tests`). Resolve all review comments first, or reply explaining why a comment is not being actioned.
+- `main` is the stable branch. Only merge `dev` into `main` through a pull request after the integration has been reviewed and is green; release-please builds releases from `main`.
+
 ## Development Setup
 
 ### Prerequisites
