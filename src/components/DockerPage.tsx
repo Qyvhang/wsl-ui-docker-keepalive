@@ -89,9 +89,10 @@ function portLabel(port: DockerPortBinding): string {
   return `${port.hostPort} → ${containerPort}`;
 }
 
-function coreStateKind(state: string): "running" | "paused" | "stopped" {
+function coreStateKind(state: string): "running" | "paused" | "restarting" | "stopped" {
   if (state === "running") return "running";
   if (state === "paused") return "paused";
+  if (state === "restarting") return "restarting";
   return "stopped";
 }
 
@@ -103,7 +104,7 @@ function translateHealth(t: TFunction, health: string): string {
 }
 
 /** Built-in Docker networks cannot be removed. */
-const BUILTIN_NETWORKS = new Set(["bridge", "host", "none", "nat"]);
+const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
 
 export function DockerPage({ onBack }: DockerPageProps) {
   const { t } = useTranslation("docker");
@@ -354,7 +355,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
     if (containers.length === 0) {
       return (
         <div className="module-card p-8 text-center text-sm text-theme-text-muted">
-          {t("containers.empty")}
+          {loading ? <LoadingSpinner size="md" label={t("loading")} /> : t("containers.empty")}
         </div>
       );
     }
@@ -379,7 +380,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
     if (images.length === 0) {
       return (
         <div className="module-card p-8 text-center text-sm text-theme-text-muted">
-          {t("images.empty")}
+          {loading ? <LoadingSpinner size="md" label={t("loading")} /> : t("images.empty")}
         </div>
       );
     }
@@ -429,7 +430,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
     if (volumes.length === 0) {
       return (
         <div className="module-card p-8 text-center text-sm text-theme-text-muted">
-          {t("volumes.empty")}
+          {loading ? <LoadingSpinner size="md" label={t("loading")} /> : t("volumes.empty")}
         </div>
       );
     }
@@ -464,7 +465,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
     if (networks.length === 0) {
       return (
         <div className="module-card p-8 text-center text-sm text-theme-text-muted">
-          {t("networks.empty")}
+          {loading ? <LoadingSpinner size="md" label={t("loading")} /> : t("networks.empty")}
         </div>
       );
     }
@@ -499,7 +500,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
     : "";
 
   return (
-    <div className="flex flex-col h-screen bg-theme-bg-primary text-theme-text-primary">
+    <div className="flex flex-1 min-h-0 flex-col bg-theme-bg-primary text-theme-text-primary">
       {/* Page header */}
       <header className="flex items-center justify-between gap-4 px-6 py-4 border-b border-theme-border-primary bg-theme-bg-secondary/80 backdrop-blur relative">
         <div className="flex items-center gap-3 min-w-0">
@@ -746,20 +747,14 @@ function ContainerCard({
   const dotClass =
     kind === "running"
       ? "status-dot status-dot-running"
-      : kind === "paused"
+      : kind === "paused" || kind === "restarting"
         ? "status-dot status-dot-warning"
         : "status-dot status-dot-stopped";
-  const stateLabel =
-    kind === "running"
-      ? t("state.running")
-      : kind === "paused"
-        ? t("state.paused")
-        : container.state === "exited" ||
-            container.state === "created" ||
-            container.state === "restarting" ||
-            container.state === "dead"
-          ? t(`state.${container.state}` as string)
-          : container.state;
+  const stateLabel = ["running", "paused", "exited", "created", "restarting", "dead"].includes(
+    container.state,
+  )
+    ? t(`state.${container.state}` as string)
+    : container.state;
 
   const compose = container.composeProject
     ? `${container.composeProject}${container.composeService ? ` / ${container.composeService}` : ""}`
@@ -776,7 +771,11 @@ function ContainerCard({
         </div>
         <span
           className={`${
-            kind === "running" ? "badge-online" : kind === "paused" ? "badge-accent" : "badge-offline"
+            kind === "running"
+              ? "badge-online"
+              : kind === "paused" || kind === "restarting"
+                ? "badge-accent"
+                : "badge-offline"
           } shrink-0`}
         >
           {container.health
@@ -811,7 +810,7 @@ function ContainerCard({
       </div>
 
       <div className="mt-auto flex items-center gap-1.5 border-t border-theme-border-primary pt-3">
-        {kind === "running" ? (
+        {kind === "running" || kind === "restarting" ? (
           <Button
             variant="secondary"
             size="sm"

@@ -52,8 +52,16 @@ export function normalizeDockerError(error: unknown): DockerError {
   if (typeof error === "string") {
     try {
       const parsed = JSON.parse(error) as { message?: unknown; kind?: unknown };
-      if (parsed && typeof parsed === "object" && typeof parsed.message === "string") {
-        return { kind: toKind(parsed.kind), message: parsed.message };
+      if (parsed && typeof parsed === "object") {
+        const message =
+          typeof parsed.message === "string" && parsed.message.trim().length > 0
+            ? parsed.message
+            : typeof parsed.kind === "string"
+              ? parsed.kind
+              : null;
+        if (message !== null) {
+          return { kind: toKind(parsed.kind), message };
+        }
       }
     } catch {
       // plain string error

@@ -10,6 +10,8 @@
 
 import { create } from "zustand";
 import { dockerService, normalizeDockerError } from "../services/dockerService";
+import i18n from "../i18n";
+import { useNotificationStore } from "./notificationStore";
 import type {
   ContainerActionName,
   DockerContainer,
@@ -178,9 +180,14 @@ export const useDockerStore = create<DockerStore>((set, get) => {
       perform(`image:remove:${id}`, distro, (target) => dockerService.removeImage(target, id)),
 
     pruneImages: (distro) =>
-      perform("image:prune", distro, (target) =>
-        dockerService.pruneImages(target).then(() => undefined),
-      ),
+      perform("image:prune", distro, async (target) => {
+        const output = await dockerService.pruneImages(target);
+        useNotificationStore.getState().addNotification({
+          type: "success",
+          title: i18n.t("docker:prune.imagesDone"),
+          message: output.trim() || i18n.t("docker:prune.nothing"),
+        });
+      }),
 
     removeVolume: (distro, name) =>
       perform(`volume:remove:${name}`, distro, (target) =>
@@ -188,9 +195,14 @@ export const useDockerStore = create<DockerStore>((set, get) => {
       ),
 
     pruneVolumes: (distro) =>
-      perform("volume:prune", distro, (target) =>
-        dockerService.pruneVolumes(target).then(() => undefined),
-      ),
+      perform("volume:prune", distro, async (target) => {
+        const output = await dockerService.pruneVolumes(target);
+        useNotificationStore.getState().addNotification({
+          type: "success",
+          title: i18n.t("docker:prune.volumesDone"),
+          message: output.trim() || i18n.t("docker:prune.nothing"),
+        });
+      }),
 
     removeNetwork: (distro, id) =>
       perform(`network:remove:${id}`, distro, (target) =>

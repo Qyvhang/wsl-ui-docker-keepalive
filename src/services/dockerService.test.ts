@@ -35,6 +35,13 @@ describe("normalizeDockerError", () => {
     });
   });
 
+  it("keeps the kind of a JSON string error without a message", () => {
+    expect(normalizeDockerError('{"kind":"timeout"}')).toEqual({
+      kind: "timeout",
+      message: "timeout",
+    });
+  });
+
   it("keeps a plain string error", () => {
     expect(normalizeDockerError("boom")).toEqual({
       kind: "commandFailed",

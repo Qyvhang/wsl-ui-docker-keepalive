@@ -104,6 +104,11 @@
     "tail": "Lines",
     "empty": "No log output."
   },
+  "prune": {
+    "imagesDone": "Dangling images pruned",
+    "volumesDone": "Unused volumes pruned",
+    "nothing": "Nothing to remove."
+  },
   "empty": {
     "noDistroTitle": "No running WSL distribution",
     "noDistroHint": "Start a distribution with Docker installed on the main page, then come back here."

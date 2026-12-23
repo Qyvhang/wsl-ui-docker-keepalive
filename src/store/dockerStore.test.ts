@@ -78,6 +78,15 @@ describe("dockerStore", () => {
     expect(state.error).toBeNull();
   });
 
+  it("selectDistro loads the engine and lists for the newly selected distro", async () => {
+    useDockerStore.getState().selectDistro("Ubuntu");
+
+    await vi.waitFor(() => {
+      expect(useDockerStore.getState().engine?.available).toBe(true);
+    });
+    expect(service.engineStatus).toHaveBeenCalledWith("Ubuntu");
+  });
+
   it("clears resources when the engine is unavailable", async () => {
     service.engineStatus.mockResolvedValue({
       distro: "Ubuntu",

@@ -104,6 +104,11 @@
     "tail": "行数",
     "empty": "没有日志输出。"
   },
+  "prune": {
+    "imagesDone": "已清理悬空镜像",
+    "volumesDone": "已清理未使用数据卷",
+    "nothing": "没有可清理的内容。"
+  },
   "empty": {
     "noDistroTitle": "没有正在运行的 WSL 发行版",
     "noDistroHint": "请先在主页启动一个已安装 Docker 的发行版，然后回到这里。"
