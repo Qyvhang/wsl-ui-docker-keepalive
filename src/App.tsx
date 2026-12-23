@@ -14,6 +14,7 @@ import { Header } from "./components/Header";
 import { DistroList } from "./components/DistroList";
 import { StatusBar } from "./components/StatusBar";
 import { SettingsPage } from "./components/SettingsPage";
+import { DockerPage } from "./components/DockerPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NotificationBanner } from "./components/NotificationBanner";
 import { PreflightBanner } from "./components/PreflightBanner";
@@ -27,7 +28,7 @@ import { wslService } from "./services/wslService";
 import { trackAppStarted } from "./services/telemetryService";
 import { info, debug } from "./utils/logger";
 
-type AppPage = "main" | "settings";
+type AppPage = "main" | "settings" | "docker";
 
 function App() {
   const { t, i18n } = useTranslation("errors");
@@ -208,11 +209,15 @@ function App() {
     };
   }, []);
 
-  if (currentPage === "settings") {
+  if (currentPage === "settings" || currentPage === "docker") {
     return (
       <ErrorBoundary>
         <div className="flex flex-col h-screen">
-          <SettingsPage onBack={() => setCurrentPage("main")} />
+          {currentPage === "settings" ? (
+            <SettingsPage onBack={() => setCurrentPage("main")} />
+          ) : (
+            <DockerPage onBack={() => setCurrentPage("main")} />
+          )}
         </div>
         {/* Close dialog must be rendered on all pages */}
         <CloseActionDialog
@@ -273,7 +278,7 @@ function App() {
   return (
     <ErrorBoundary>
       <div className="flex flex-col h-screen">
-        <Header onOpenSettings={() => setCurrentPage("settings")} />
+        <Header onOpenSettings={() => setCurrentPage("settings")} onOpenDocker={() => setCurrentPage("docker")} />
         <main ref={mainContentRef} className="flex-1 overflow-auto px-6 pb-4">
           {/* WSL Preflight Banner - shows when WSL is not installed/configured */}
           <PreflightBanner />

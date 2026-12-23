@@ -1,0 +1,934 @@
+/**
+ * Docker page — manage Docker engines running inside WSL distributions.
+ *
+ * Visual language follows the rest of WSL UI: Mission Control cards, mono
+ * labels, status dots and the same button/modal primitives.
+ */
+
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { useDistroStore } from "../store/distroStore";
+import { useDockerStore, type DockerTab } from "../store/dockerStore";
+import type {
+  ContainerActionName,
+  DockerContainer,
+  DockerError,
+  DockerImage,
+  DockerLogs,
+  DockerNetwork,
+  DockerPortBinding,
+  DockerVolume,
+} from "../types/docker";
+import { dockerService, normalizeDockerError } from "../services/dockerService";
+import { Button, IconButton } from "./ui/Button";
+import { Modal } from "./ui/Modal";
+import { LoadingSpinner } from "./ui/States";
+import { ConfirmDialog } from "./ConfirmDialog";
+import {
+  ChevronLeftIcon,
+  CloseIcon,
+  ContainerIcon,
+  ErrorCircleIcon,
+  FolderIcon,
+  GridIcon,
+  NetworkIcon,
+  PlayIcon,
+  RefreshIcon,
+  ResetIcon,
+  StopIcon,
+  TerminalIcon,
+  TrashIcon,
+  WarningIcon,
+} from "./icons";
+
+interface DockerPageProps {
+  onBack: () => void;
+}
+
+interface ConfirmState {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: () => void;
+}
+
+const TAB_IDS: DockerTab[] = ["containers", "images", "volumes", "networks"];
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+
+function shortId(id: string): string {
+  const bare = id.startsWith("sha256:") ? id.slice(7) : id;
+  return bare.slice(0, 12);
+}
+
+function formatDate(value: string | null): string {
+  if (!value) return "—";
+  const normalized = value.replace(/(\.\d{3})\d+/, "$1");
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+}
+
+function portLabel(port: DockerPortBinding): string {
+  const containerPort = port.containerPort;
+  if (!port.hostPort) return containerPort;
+  return `${port.hostPort} → ${containerPort}`;
+}
+
+function coreStateKind(state: string): "running" | "paused" | "stopped" {
+  if (state === "running") return "running";
+  if (state === "paused") return "paused";
+  return "stopped";
+}
+
+/** Built-in Docker networks cannot be removed. */
+const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
+
+export function DockerPage({ onBack }: DockerPageProps) {
+  const { t } = useTranslation("docker");
+  const distributions = useDistroStore((s) => s.distributions);
+
+  const distro = useDockerStore((s) => s.distro);
+  const engine = useDockerStore((s) => s.engine);
+  const tab = useDockerStore((s) => s.tab);
+  const containers = useDockerStore((s) => s.containers);
+  const images = useDockerStore((s) => s.images);
+  const volumes = useDockerStore((s) => s.volumes);
+  const networks = useDockerStore((s) => s.networks);
+  const loading = useDockerStore((s) => s.loading);
+  const error = useDockerStore((s) => s.error);
+  const pendingAction = useDockerStore((s) => s.pendingAction);
+  const setTab = useDockerStore((s) => s.setTab);
+  const selectDistro = useDockerStore((s) => s.selectDistro);
+  const refresh = useDockerStore((s) => s.refresh);
+  const clearError = useDockerStore((s) => s.clearError);
+  const containerAction = useDockerStore((s) => s.containerAction);
+  const removeImage = useDockerStore((s) => s.removeImage);
+  const pruneImages = useDockerStore((s) => s.pruneImages);
+  const removeVolume = useDockerStore((s) => s.removeVolume);
+  const pruneVolumes = useDockerStore((s) => s.pruneVolumes);
+  const removeNetwork = useDockerStore((s) => s.removeNetwork);
+
+  const runningDistros = useMemo(
+    () => distributions.filter((d) => d.state === "Running").map((d) => d.name),
+    [distributions],
+  );
+
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [logsTarget, setLogsTarget] = useState<DockerContainer | null>(null);
+  const [logsTail, setLogsTail] = useState(200);
+  const [logsData, setLogsData] = useState<DockerLogs | null>(null);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<DockerError | null>(null);
+
+  // Keep the selected distro valid as WSL distros start/stop.
+  useEffect(() => {
+    if (runningDistros.length === 0) {
+      if (distro) selectDistro(null);
+      return;
+    }
+    if (!distro || !runningDistros.includes(distro)) {
+      selectDistro(runningDistros[0]);
+    }
+  }, [runningDistros, distro, selectDistro]);
+
+  const busy = loading || Boolean(pendingAction);
+  const distroUnavailable = Boolean(distro) && engine !== null && !engine.available;
+
+  const engineBadge = useMemo(() => {
+    if (!distro) {
+      return { dot: "status-dot status-dot-stopped", label: t("engine.noDistro") };
+    }
+    if (!engine) {
+      return { dot: "status-dot status-dot-warning animate-pulse", label: t("engine.checking") };
+    }
+    if (engine.available) {
+      return {
+        dot: "status-dot status-dot-running",
+        label: t("engine.connected", { version: engine.serverVersion ?? "?" }),
+      };
+    }
+    return {
+      dot: "status-dot status-dot-error",
+      label: t(`errorKind.${engine.error?.kind ?? "commandFailed"}`),
+    };
+  }, [distro, engine, t]);
+
+  // Load logs when the modal opens or the tail size changes.
+  useEffect(() => {
+    if (!logsTarget) return;
+    const currentDistro = useDockerStore.getState().distro;
+    if (!currentDistro) return;
+    let cancelled = false;
+    setLogsLoading(true);
+    setLogsError(null);
+    dockerService
+      .containerLogs(currentDistro, logsTarget.id, logsTail)
+      .then((data) => {
+        if (!cancelled) setLogsData(data);
+      })
+      .catch((raw) => {
+        if (!cancelled) setLogsError(normalizeDockerError(raw));
+      })
+      .finally(() => {
+        if (!cancelled) setLogsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [logsTarget, logsTail]);
+
+  const openLogs = useCallback((container: DockerContainer) => {
+    setLogsData(null);
+    setLogsError(null);
+    setLogsTarget(container);
+  }, []);
+
+  const closeLogs = useCallback(() => setLogsTarget(null), []);
+
+  const askConfirm = useCallback((state: ConfirmState) => setConfirm(state), []);
+
+  const doContainerAction = useCallback(
+    async (container: DockerContainer, action: ContainerActionName) => {
+      await containerAction(container.id, action);
+    },
+    [containerAction],
+  );
+
+  const confirmContainerAction = useCallback(
+    (container: DockerContainer, action: ContainerActionName) => {
+      if (action === "remove") {
+        askConfirm({
+          title: t("containers.deleteTitle"),
+          message: t("containers.deleteMessage", { name: container.name }),
+          confirmLabel: t("action.delete"),
+          danger: true,
+          onConfirm: () => {
+            setConfirm(null);
+            void doContainerAction(container, "remove");
+          },
+        });
+        return;
+      }
+      void doContainerAction(container, action);
+    },
+    [askConfirm, doContainerAction, t],
+  );
+
+  const tabCounts: Record<DockerTab, number> = {
+    containers: containers.length,
+    images: images.length,
+    volumes: volumes.length,
+    networks: networks.length,
+  };
+
+  const tabIcon: Record<DockerTab, ReactNode> = {
+    containers: <ContainerIcon size="sm" />,
+    images: <GridIcon size="sm" />,
+    volumes: <FolderIcon size="sm" />,
+    networks: <NetworkIcon size="sm" />,
+  };
+
+  const renderTabBar = () => (
+    <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+      <div
+        className="flex items-center gap-1 p-1 bg-theme-bg-tertiary/50 rounded-lg border border-theme-border-primary"
+        data-testid="docker-tabs"
+        role="tablist"
+      >
+        {TAB_IDS.map((id) => {
+          const selected = tab === id;
+          return (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setTab(id)}
+              data-testid={`docker-tab-${id}`}
+              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-all border ${
+                selected
+                  ? "bg-theme-accent-primary/20 text-theme-accent-primary border-theme-accent-primary/30"
+                  : "border-transparent text-theme-text-muted hover:text-theme-text-secondary hover:bg-theme-bg-hover"
+              }`}
+            >
+              {tabIcon[id]}
+              {t(`tab.${id}`)}
+              <span className="text-[10px] font-mono opacity-70">{tabCounts[id]}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center gap-2">
+        {tab === "images" && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              askConfirm({
+                title: t("images.pruneTitle"),
+                message: t("images.pruneMessage"),
+                confirmLabel: t("images.prune"),
+                onConfirm: () => {
+                  setConfirm(null);
+                  void pruneImages();
+                },
+              })
+            }
+          >
+            {t("images.prune")}
+          </Button>
+        )}
+        {tab === "volumes" && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              askConfirm({
+                title: t("volumes.pruneTitle"),
+                message: t("volumes.pruneMessage"),
+                confirmLabel: t("volumes.prune"),
+                onConfirm: () => {
+                  setConfirm(null);
+                  void pruneVolumes();
+                },
+              })
+            }
+          >
+            {t("volumes.prune")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderContainers = () => {
+    if (containers.length === 0) {
+      return (
+        <div className="module-card p-8 text-center text-sm text-theme-text-muted">
+          {t("containers.empty")}
+        </div>
+      );
+    }
+    return (
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {containers.map((container) => (
+          <ContainerCard
+            key={container.id}
+            container={container}
+            busy={busy}
+            onAction={(action) => confirmContainerAction(container, action)}
+            onLogs={() => openLogs(container)}
+            t={t}
+          />
+        ))}
+      </div>
+    );
+  };
+
+  const renderImages = () => {
+    if (images.length === 0) {
+      return (
+        <div className="module-card p-8 text-center text-sm text-theme-text-muted">
+          {t("images.empty")}
+        </div>
+      );
+    }
+    return (
+      <div className="module-card overflow-hidden">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left data-label border-b border-theme-border-primary">
+              <th className="px-4 py-3 font-normal">{t("column.name")}</th>
+              <th className="px-4 py-3 font-normal">{t("column.id")}</th>
+              <th className="px-4 py-3 font-normal">{t("column.size")}</th>
+              <th className="px-4 py-3 font-normal">{t("column.created")}</th>
+              <th className="px-4 py-3 font-normal text-right">{t("column.actions")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {images.map((image) => (
+              <ImageRow
+                key={`${image.id}-${image.repoTags[0] ?? "none"}`}
+                image={image}
+                busy={busy}
+                t={t}
+                onDelete={() =>
+                  askConfirm({
+                    title: t("images.deleteTitle"),
+                    message: t("images.deleteMessage", {
+                      name: image.repoTags[0] ?? shortId(image.id),
+                    }),
+                    confirmLabel: t("action.delete"),
+                    danger: true,
+                    onConfirm: () => {
+                      setConfirm(null);
+                      void removeImage(image.id);
+                    },
+                  })
+                }
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  const renderVolumes = () => {
+    if (volumes.length === 0) {
+      return (
+        <div className="module-card p-8 text-center text-sm text-theme-text-muted">
+          {t("volumes.empty")}
+        </div>
+      );
+    }
+    return (
+      <div className="grid gap-3">
+        {volumes.map((volume) => (
+          <VolumeRow
+            key={volume.name}
+            volume={volume}
+            busy={busy}
+            t={t}
+            onDelete={() =>
+              askConfirm({
+                title: t("volumes.deleteTitle"),
+                message: t("volumes.deleteMessage", { name: volume.name }),
+                confirmLabel: t("action.delete"),
+                danger: true,
+                onConfirm: () => {
+                  setConfirm(null);
+                  void removeVolume(volume.name);
+                },
+              })
+            }
+          />
+        ))}
+      </div>
+    );
+  };
+
+  const renderNetworks = () => {
+    if (networks.length === 0) {
+      return (
+        <div className="module-card p-8 text-center text-sm text-theme-text-muted">
+          {t("networks.empty")}
+        </div>
+      );
+    }
+    return (
+      <div className="grid gap-3">
+        {networks.map((network) => (
+          <NetworkRow
+            key={network.id}
+            network={network}
+            busy={busy}
+            t={t}
+            onDelete={() =>
+              askConfirm({
+                title: t("networks.deleteTitle"),
+                message: t("networks.deleteMessage", { name: network.name }),
+                confirmLabel: t("action.delete"),
+                danger: true,
+                onConfirm: () => {
+                  setConfirm(null);
+                  void removeNetwork(network.id);
+                },
+              })
+            }
+          />
+        ))}
+      </div>
+    );
+  };
+
+  const logsText = logsData
+    ? [logsData.stdout, logsData.stderr].filter((part) => part.trim().length > 0).join("\n")
+    : "";
+
+  return (
+    <div className="flex flex-col h-screen bg-theme-bg-primary text-theme-text-primary">
+      {/* Page header */}
+      <header className="flex items-center justify-between gap-4 px-6 py-4 border-b border-theme-border-primary bg-theme-bg-secondary/80 backdrop-blur relative">
+        <div className="flex items-center gap-3 min-w-0">
+          <IconButton
+            icon={<ChevronLeftIcon size="md" />}
+            label={t("back")}
+            variant="ghost"
+            onClick={onBack}
+            data-testid="docker-back-button"
+          />
+          <div className="p-2 rounded-lg bg-theme-accent-primary/15 text-theme-accent-primary">
+            <ContainerIcon size="md" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold leading-tight">{t("title")}</h1>
+            <p className="text-xs text-theme-text-muted truncate">{t("subtitle")}</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <label htmlFor="docker-distro" className="data-label hidden sm:inline">
+              {t("distro")}
+            </label>
+            <select
+              id="docker-distro"
+              data-testid="docker-distro-select"
+              value={distro ?? ""}
+              onChange={(event) => selectDistro(event.target.value || null)}
+              className="bg-theme-bg-tertiary border border-theme-border-secondary rounded-md px-2.5 py-1.5 text-sm text-theme-text-primary focus:outline-none focus:border-theme-border-accent"
+            >
+              {runningDistros.length === 0 && <option value="">{t("noRunningDistro")}</option>}
+              {runningDistros.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <span
+            className="hidden md:inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-theme-bg-tertiary border border-theme-border-primary text-[11px] font-mono text-theme-text-secondary"
+            title={engineBadge.label}
+            data-testid="docker-engine-badge"
+          >
+            <span className={engineBadge.dot} />
+            <span className="max-w-[180px] truncate">{engineBadge.label}</span>
+          </span>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="docker-refresh-button"
+            disabled={busy || !distro}
+            onClick={() => void refresh()}
+            icon={<RefreshIcon size="sm" className={loading ? "animate-spin" : ""} />}
+          >
+            {t("refresh")}
+          </Button>
+        </div>
+
+        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-[#f97316]/30 to-transparent" />
+      </header>
+
+      <main className="flex-1 overflow-auto px-6 py-5">
+        {/* Action / refresh error */}
+        {error && (
+          <div
+            className="mb-4 flex items-start gap-3 rounded-lg border border-theme-status-error/40 bg-theme-status-error/10 px-4 py-3"
+            role="alert"
+            data-testid="docker-error"
+          >
+            <ErrorCircleIcon size="md" className="text-theme-status-error mt-0.5 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-mono uppercase tracking-wider text-theme-status-error">
+                {t(`errorKind.${error.kind}`)}
+              </p>
+              <p className="mt-1 text-sm text-theme-text-secondary break-words">{error.message}</p>
+            </div>
+            <IconButton
+              icon={<CloseIcon size="sm" />}
+              label={t("dismiss")}
+              variant="ghost"
+              size="sm"
+              onClick={clearError}
+            />
+          </div>
+        )}
+
+        {/* No running distro */}
+        {runningDistros.length === 0 && (
+          <div className="module-card p-10 text-center max-w-xl mx-auto mt-10" data-testid="docker-empty-distro">
+            <ContainerIcon size="xl" className="mx-auto text-theme-text-muted mb-3" />
+            <h2 className="text-sm font-semibold text-theme-text-primary mb-1">
+              {t("empty.noDistroTitle")}
+            </h2>
+            <p className="text-xs text-theme-text-muted">{t("empty.noDistroHint")}</p>
+          </div>
+        )}
+
+        {/* Engine not available */}
+        {runningDistros.length > 0 && distroUnavailable && engine?.error && (
+          <div className="module-card p-8 max-w-2xl mx-auto mt-8" data-testid="docker-unavailable">
+            <div className="flex items-start gap-3">
+              <WarningIcon size="lg" className="text-theme-status-warning shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-theme-text-primary">
+                  {t(`errorKind.${engine.error.kind}`)}
+                </h2>
+                <p className="mt-1 text-xs text-theme-text-secondary break-words">
+                  {engine.error.message}
+                </p>
+                <div className="mt-3 rounded-md bg-theme-bg-primary border border-theme-border-primary px-3 py-2 font-mono text-[11px] text-theme-text-muted">
+                  {t(`hint.${engine.error.kind}`)}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Loading first snapshot */}
+        {runningDistros.length > 0 && !distroUnavailable && loading && !engine && (
+          <div className="flex items-center justify-center py-16">
+            <LoadingSpinner size="md" label={t("loading")} />
+          </div>
+        )}
+
+        {/* Ready */}
+        {runningDistros.length > 0 && !distroUnavailable && engine?.available && (
+          <div data-testid="docker-content">
+            {renderTabBar()}
+            {tab === "containers" && renderContainers()}
+            {tab === "images" && renderImages()}
+            {tab === "volumes" && renderVolumes()}
+            {tab === "networks" && renderNetworks()}
+          </div>
+        )}
+      </main>
+
+      <Modal
+        isOpen={Boolean(logsTarget)}
+        onClose={closeLogs}
+        size="lg"
+        labelledBy="docker-logs-title"
+      >
+        <div className="p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2
+              id="docker-logs-title"
+              className="flex items-center gap-2 text-sm font-semibold text-theme-text-primary"
+            >
+              <TerminalIcon size="sm" />
+              {logsTarget ? t("logs.title", { name: logsTarget.name }) : ""}
+            </h2>
+            <IconButton
+              icon={<CloseIcon size="sm" />}
+              label={t("close")}
+              variant="ghost"
+              size="sm"
+              onClick={closeLogs}
+            />
+          </div>
+
+          <div className="flex items-center gap-3">
+            <label htmlFor="docker-log-tail" className="data-label">
+              {t("logs.tail")}
+            </label>
+            <select
+              id="docker-log-tail"
+              value={logsTail}
+              onChange={(event) => setLogsTail(Number(event.target.value))}
+              className="bg-theme-bg-tertiary border border-theme-border-secondary rounded-md px-2 py-1 text-xs text-theme-text-primary focus:outline-none focus:border-theme-border-accent"
+            >
+              {[100, 200, 500, 1000, 2000].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {logsError ? (
+            <div className="rounded-md border border-theme-status-error/40 bg-theme-status-error/10 px-3 py-2 text-xs text-theme-text-secondary">
+              <span className="font-mono uppercase text-theme-status-error mr-2">
+                {t(`errorKind.${logsError.kind}`)}
+              </span>
+              {logsError.message}
+            </div>
+          ) : logsLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <LoadingSpinner size="md" label={t("loading")} />
+            </div>
+          ) : logsText ? (
+            <pre
+              className="font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all bg-theme-bg-primary border border-theme-border-primary rounded-lg p-3 max-h-[55vh] overflow-auto text-theme-text-secondary"
+              data-testid="docker-logs-output"
+            >
+              {logsText}
+            </pre>
+          ) : (
+            <p className="py-10 text-center text-xs text-theme-text-muted">{t("logs.empty")}</p>
+          )}
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        isOpen={Boolean(confirm)}
+        title={confirm?.title ?? ""}
+        message={confirm?.message ?? ""}
+        confirmLabel={confirm?.confirmLabel ?? ""}
+        danger={confirm?.danger}
+        onConfirm={() => confirm?.onConfirm()}
+        onCancel={() => setConfirm(null)}
+      />
+    </div>
+  );
+}
+
+interface RowCommon {
+  busy: boolean;
+  t: TFunction;
+}
+
+function ContainerCard({
+  container,
+  busy,
+  onAction,
+  onLogs,
+  t,
+}: RowCommon & {
+  container: DockerContainer;
+  onAction: (action: ContainerActionName) => void;
+  onLogs: () => void;
+}) {
+  const kind = coreStateKind(container.state);
+  const dotClass =
+    kind === "running"
+      ? "status-dot status-dot-running"
+      : kind === "paused"
+        ? "status-dot status-dot-warning"
+        : "status-dot status-dot-stopped";
+  const stateLabel =
+    kind === "running"
+      ? t("state.running")
+      : kind === "paused"
+        ? t("state.paused")
+        : container.state;
+
+  const compose = container.composeProject
+    ? `${container.composeProject}${container.composeService ? ` / ${container.composeService}` : ""}`
+    : null;
+
+  return (
+    <div className="module-card p-4 flex flex-col gap-3" data-testid={`docker-container-${container.name}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={dotClass} />
+          <h3 className="text-sm font-semibold text-theme-text-primary truncate" title={container.name}>
+            {container.name || shortId(container.id)}
+          </h3>
+        </div>
+        <span
+          className={`${
+            kind === "running" ? "badge-online" : kind === "paused" ? "badge-accent" : "badge-offline"
+          } shrink-0`}
+        >
+          {container.health ? `${stateLabel} · ${container.health}` : stateLabel}
+        </span>
+      </div>
+
+      <div className="min-w-0 space-y-1">
+        <p className="text-xs font-mono text-theme-text-secondary truncate" title={container.image}>
+          {container.image}
+        </p>
+        <p className="text-[10px] font-mono text-theme-text-muted">
+          {shortId(container.id)}
+          {compose && <span className="ml-2 badge-accent">{compose}</span>}
+        </p>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5 min-h-[1.5rem]">
+        {container.ports.length === 0 ? (
+          <span className="text-[10px] text-theme-text-muted">{t("containers.noPorts")}</span>
+        ) : (
+          container.ports.map((port) => (
+            <span
+              key={`${container.id}-${port.containerPort}-${port.hostIp ?? ""}-${port.hostPort ?? ""}`}
+              className="px-1.5 py-0.5 rounded border border-theme-border-secondary bg-theme-bg-tertiary text-[10px] font-mono text-theme-text-secondary"
+            >
+              {portLabel(port)}
+            </span>
+          ))
+        )}
+      </div>
+
+      <div className="mt-auto flex items-center gap-1.5 border-t border-theme-border-primary pt-3">
+        {container.running ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => onAction("stop")}
+            icon={<StopIcon size="sm" />}
+            data-testid={`container-stop-${container.name}`}
+          >
+            {t("action.stop")}
+          </Button>
+        ) : (
+          <Button
+            variant="success"
+            size="sm"
+            disabled={busy}
+            onClick={() => onAction("start")}
+            icon={<PlayIcon size="sm" />}
+            data-testid={`container-start-${container.name}`}
+          >
+            {t("action.start")}
+          </Button>
+        )}
+        <IconButton
+          icon={<ResetIcon size="sm" />}
+          label={t("action.restart")}
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => onAction("restart")}
+          data-testid={`container-restart-${container.name}`}
+        />
+        <IconButton
+          icon={<TerminalIcon size="sm" />}
+          label={t("action.logs")}
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={onLogs}
+          data-testid={`container-logs-${container.name}`}
+        />
+        <IconButton
+          icon={<TrashIcon size="sm" />}
+          label={t("action.delete")}
+          variant="ghost"
+          colorScheme="red"
+          size="sm"
+          disabled={busy}
+          onClick={() => onAction("remove")}
+          data-testid={`container-delete-${container.name}`}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ImageRow({
+  image,
+  busy,
+  t,
+  onDelete,
+}: RowCommon & { image: DockerImage; onDelete: () => void }) {
+  const name = image.repoTags[0] ?? null;
+  return (
+    <tr className="border-b border-theme-border-primary/60 last:border-b-0 hover:bg-theme-bg-hover/40">
+      <td className="px-4 py-3">
+        {name ? (
+          <span className="font-mono text-theme-text-primary">{name}</span>
+        ) : (
+          <span className="badge-offline">{t("images.dangling")}</span>
+        )}
+      </td>
+      <td className="px-4 py-3 font-mono text-theme-text-muted">{shortId(image.id)}</td>
+      <td className="px-4 py-3 font-mono text-theme-text-secondary">{formatBytes(image.size)}</td>
+      <td className="px-4 py-3 text-theme-text-muted">{formatDate(image.created)}</td>
+      <td className="px-4 py-3 text-right">
+        <IconButton
+          icon={<TrashIcon size="sm" />}
+          label={t("action.delete")}
+          variant="ghost"
+          colorScheme="red"
+          size="sm"
+          disabled={busy}
+          onClick={onDelete}
+          data-testid={`image-delete-${shortId(image.id)}`}
+        />
+      </td>
+    </tr>
+  );
+}
+
+function VolumeRow({
+  volume,
+  busy,
+  t,
+  onDelete,
+}: RowCommon & { volume: DockerVolume; onDelete: () => void }) {
+  return (
+    <div className="module-card px-4 py-3 flex items-center justify-between gap-4">
+      <div className="min-w-0">
+        <div className="flex items-center gap-2">
+          <FolderIcon size="sm" className="text-theme-text-muted shrink-0" />
+          <span className="font-mono text-sm text-theme-text-primary truncate" title={volume.name}>
+            {volume.name}
+          </span>
+          <span className="badge-accent">{volume.driver}</span>
+          <span className="badge-offline">{volume.scope}</span>
+        </div>
+        <p
+          className="mt-1 text-[11px] font-mono text-theme-text-muted truncate"
+          title={volume.mountpoint}
+        >
+          {volume.mountpoint}
+        </p>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="text-[10px] text-theme-text-muted hidden lg:inline">
+          {formatDate(volume.createdAt)}
+        </span>
+        <IconButton
+          icon={<TrashIcon size="sm" />}
+          label={t("action.delete")}
+          variant="ghost"
+          colorScheme="red"
+          size="sm"
+          disabled={busy}
+          onClick={onDelete}
+          data-testid={`volume-delete-${volume.name}`}
+        />
+      </div>
+    </div>
+  );
+}
+
+function NetworkRow({
+  network,
+  busy,
+  t,
+  onDelete,
+}: RowCommon & { network: DockerNetwork; onDelete: () => void }) {
+  const builtin = BUILTIN_NETWORKS.has(network.name);
+  const attached = network.containers.map((c) => c.name || shortId(c.id)).join(", ");
+  return (
+    <div className="module-card px-4 py-3 flex items-center justify-between gap-4">
+      <div className="min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <NetworkIcon size="sm" className="text-theme-text-muted shrink-0" />
+          <span className="font-mono text-sm text-theme-text-primary truncate" title={network.name}>
+            {network.name}
+          </span>
+          <span className="badge-accent">{network.driver}</span>
+          <span className="badge-offline">{network.scope}</span>
+          {network.internal && <span className="badge-offline">{t("networks.internal")}</span>}
+        </div>
+        <p className="mt-1 text-[11px] text-theme-text-muted truncate" title={attached}>
+          {attached || t("networks.noContainers")}
+        </p>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        <IconButton
+          icon={<TrashIcon size="sm" />}
+          label={builtin ? t("networks.builtin") : t("action.delete")}
+          variant="ghost"
+          colorScheme="red"
+          size="sm"
+          disabled={busy || builtin}
+          onClick={onDelete}
+          data-testid={`network-delete-${network.name}`}
+        />
+      </div>
+    </div>
+  );
+}

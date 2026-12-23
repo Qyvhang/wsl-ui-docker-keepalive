@@ -5,16 +5,17 @@ import { useDistroStore } from "../store/distroStore";
 import { ImportDialog } from "./ImportDialog";
 import { NewDistroDialog } from "./NewDistroDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { PlusIcon, DownloadIcon, RefreshIcon, ShutdownIcon, SettingsIcon, TerminalWindowIcon, HelpIcon } from "./icons";
+import { PlusIcon, DownloadIcon, RefreshIcon, ShutdownIcon, SettingsIcon, TerminalWindowIcon, HelpIcon, ContainerIcon } from "./icons";
 import { HelpDialog } from "./HelpDialog";
 import { Button, IconButton } from "./ui/Button";
 import { wslService, SystemDistroInfo } from "../services/wslService";
 
 interface HeaderProps {
   onOpenSettings: () => void;
+  onOpenDocker?: () => void;
 }
 
-export function Header({ onOpenSettings }: HeaderProps) {
+export function Header({ onOpenSettings, onOpenDocker }: HeaderProps) {
   const { t } = useTranslation("header");
   const { shutdownAll, fetchDistros, openSystemTerminal, isLoading, actionInProgress, distributions } = useDistroStore();
   const [showImportDialog, setShowImportDialog] = useState(false);
@@ -202,6 +203,17 @@ export function Header({ onOpenSettings }: HeaderProps) {
             disabled={isLoading || !!actionInProgress}
             data-testid="system-terminal-button"
           />
+
+          {/* Docker containers */}
+          {onOpenDocker && (
+            <IconButton
+              icon={<ContainerIcon size="md" />}
+              label="Docker"
+              variant="ghost"
+              onClick={onOpenDocker}
+              data-testid="docker-button"
+            />
+          )}
 
           {/* Help */}
           <IconButton

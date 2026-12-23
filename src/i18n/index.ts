@@ -14,6 +14,7 @@ import installEn from "./locales/en/install.json";
 import errorsEn from "./locales/en/errors.json";
 import helpEn from "./locales/en/help.json";
 import statusbarEn from "./locales/en/statusbar.json";
+import dockerEn from "./locales/en/docker.json";
 
 export const defaultNS = "common";
 export const namespaces = [
@@ -27,6 +28,7 @@ export const namespaces = [
   "errors",
   "help",
   "statusbar",
+  "docker",
 ] as const;
 
 export const supportedLanguages = [
@@ -129,6 +131,7 @@ i18n
         errors: errorsEn,
         help: helpEn,
         statusbar: statusbarEn,
+        docker: dockerEn,
       },
     },
     defaultNS,

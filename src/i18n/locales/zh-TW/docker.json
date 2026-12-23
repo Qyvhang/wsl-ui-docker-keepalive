@@ -1,0 +1,104 @@
+{
+  "title": "Docker 容器",
+  "subtitle": "管理執行在 WSL 發行版裡的 Docker 引擎",
+  "back": "返回",
+  "distro": "發行版",
+  "noRunningDistro": "沒有執行中的發行版",
+  "refresh": "重新整理",
+  "loading": "載入中…",
+  "dismiss": "關閉",
+  "close": "關閉",
+  "engine": {
+    "noDistro": "未選擇發行版",
+    "checking": "正在偵測 Docker…",
+    "connected": "Docker {{version}}"
+  },
+  "errorKind": {
+    "notInstalled": "未安裝 Docker",
+    "daemonUnavailable": "Docker 守護程序未執行",
+    "permissionDenied": "權限不足",
+    "timeout": "Docker 命令逾時",
+    "invalidArgument": "參數無效",
+    "commandFailed": "Docker 命令失敗",
+    "parse": "Docker 輸出格式異常",
+    "wsl": "WSL 錯誤"
+  },
+  "hint": {
+    "notInstalled": "請先在該發行版內安裝 Docker Engine，然後重新整理。",
+    "daemonUnavailable": "請在發行版內啟動 Docker 服務，例如：sudo systemctl start docker",
+    "permissionDenied": "將目前使用者加入 docker 群組（sudo usermod -aG docker $USER），然後重新啟動發行版。",
+    "timeout": "發行版沒有及時回應，請確認守護程序正常後重試。",
+    "invalidArgument": "請求值在到達 Docker 之前被拒絕。",
+    "commandFailed": "Docker 回傳了錯誤，請查看上面的訊息。",
+    "parse": "Docker 回傳了無法識別的輸出。",
+    "wsl": "無法在發行版內執行命令。"
+  },
+  "tab": {
+    "containers": "容器",
+    "images": "映像",
+    "volumes": "資料磁碟區",
+    "networks": "網路"
+  },
+  "state": {
+    "running": "執行中",
+    "paused": "已暫停",
+    "exited": "已結束",
+    "created": "已建立",
+    "restarting": "重新啟動中",
+    "dead": "已失效"
+  },
+  "action": {
+    "start": "啟動",
+    "stop": "停止",
+    "restart": "重新啟動",
+    "logs": "日誌",
+    "delete": "刪除"
+  },
+  "column": {
+    "name": "名稱",
+    "id": "ID",
+    "size": "大小",
+    "created": "建立時間",
+    "actions": "操作"
+  },
+  "containers": {
+    "empty": "該發行版中沒有容器。",
+    "noPorts": "未發佈連接埠",
+    "deleteTitle": "刪除容器",
+    "deleteMessage": "確定刪除容器「{{name}}」嗎？執行中的容器會被停止並移除。"
+  },
+  "images": {
+    "empty": "該發行版中沒有映像。",
+    "dangling": "懸空",
+    "prune": "清理懸空映像",
+    "pruneTitle": "清理懸空映像",
+    "pruneMessage": "刪除所有懸空（無標籤）映像？",
+    "deleteTitle": "刪除映像",
+    "deleteMessage": "確定刪除映像「{{name}}」嗎？"
+  },
+  "volumes": {
+    "empty": "該發行版中沒有資料磁碟區。",
+    "prune": "清理未使用磁碟區",
+    "pruneTitle": "清理未使用資料磁碟區",
+    "pruneMessage": "刪除沒有被任何容器使用的資料磁碟區？",
+    "deleteTitle": "刪除資料磁碟區",
+    "deleteMessage": "確定刪除資料磁碟區「{{name}}」嗎？"
+  },
+  "networks": {
+    "empty": "該發行版中沒有網路。",
+    "internal": "內部網路",
+    "noContainers": "沒有連接的容器",
+    "builtin": "內建網路（無法刪除）",
+    "deleteTitle": "刪除網路",
+    "deleteMessage": "確定刪除網路「{{name}}」嗎？"
+  },
+  "logs": {
+    "title": "日誌 — {{name}}",
+    "tail": "行數",
+    "empty": "沒有日誌輸出。"
+  },
+  "empty": {
+    "noDistroTitle": "沒有正在執行的 WSL 發行版",
+    "noDistroHint": "請先在首頁啟動一個已安裝 Docker 的發行版，然後回到這裡。"
+  }
+}

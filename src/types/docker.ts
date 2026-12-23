@@ -1,0 +1,90 @@
+/**
+ * Types mirroring the Rust Docker backend (src-tauri/src/docker.rs).
+ */
+
+export type DockerErrorKind =
+  | "notInstalled"
+  | "daemonUnavailable"
+  | "permissionDenied"
+  | "timeout"
+  | "invalidArgument"
+  | "commandFailed"
+  | "parse"
+  | "wsl";
+
+export interface DockerError {
+  kind: DockerErrorKind;
+  message: string;
+}
+
+export interface DockerEngine {
+  distro: string;
+  available: boolean;
+  serverVersion: string | null;
+  error: DockerError | null;
+}
+
+export interface DockerPortBinding {
+  containerPort: string;
+  hostIp: string | null;
+  hostPort: string | null;
+}
+
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  imageId: string;
+  command: string;
+  created: string;
+  state: string;
+  running: boolean;
+  health: string | null;
+  restartPolicy: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  composeProject: string | null;
+  composeService: string | null;
+  ports: DockerPortBinding[];
+}
+
+export interface DockerImage {
+  id: string;
+  repoTags: string[];
+  repoDigests: string[];
+  created: string;
+  size: number;
+  architecture: string;
+  os: string;
+}
+
+export interface DockerVolume {
+  name: string;
+  driver: string;
+  mountpoint: string;
+  scope: string;
+  createdAt: string | null;
+}
+
+export interface DockerNetworkContainer {
+  id: string;
+  name: string;
+  ipv4: string;
+  ipv6: string;
+}
+
+export interface DockerNetwork {
+  id: string;
+  name: string;
+  driver: string;
+  scope: string;
+  internal: boolean;
+  containers: DockerNetworkContainer[];
+}
+
+export interface DockerLogs {
+  stdout: string;
+  stderr: string;
+}
+
+export type ContainerActionName = "start" | "stop" | "restart" | "kill" | "remove";
