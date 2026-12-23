@@ -185,41 +185,40 @@ export function DockerPage() {
     setStatsByContainer({});
   }, [distro]);
 
-  // Live CPU / memory samples for running containers (`docker stats` needs a
-  // second of its own, so it is polled separately from the resource lists).
+  // Live CPU / memory samples come from one long-lived `docker stats` stream
+  // per distro: Docker pushes about one sample per second, so nothing is
+  // polled. The stream stops when the tab changes, nothing is running, the
+  // distro changes, or the Docker window closes (Rust kills the process).
   const hasRunningContainers = containers.some((container) => container.running);
+  const statsDistro =
+    distro && distroRunning && engine?.available && tab === "containers" && hasRunningContainers
+      ? distro
+      : null;
+
   useEffect(() => {
-    if (!distro || !distroRunning || !engine?.available || tab !== "containers" || !hasRunningContainers) return;
-    let cancelled = false;
-    let timer: number | undefined;
-
-    const load = async () => {
-      if (!document.hidden && document.hasFocus()) {
-        try {
-          const samples = await dockerService.containerStats(distro);
-          if (cancelled) return;
-          const next = Object.create(null) as Record<string, DockerContainerStats>;
-          for (const sample of samples) {
-            next[sample.id] = sample;
-            // Older Docker versions can report the name instead of the ID.
-            if (sample.name) next[sample.name] = sample;
-          }
-          setStatsByContainer(next);
-        } catch {
-          // Stats are supplementary; keep showing the last successful sample.
-        }
-      }
-      // Schedule the next sample only after this one finished, so a slow
-      // `wsl docker stats` never overlaps with the next poll.
-      if (!cancelled) timer = window.setTimeout(() => void load(), 4000);
+    if (!statsDistro) return;
+    let disposed = false;
+    const onStats = (sample: DockerContainerStats) => {
+      if (disposed) return;
+      setStatsByContainer((previous) => {
+        const next = Object.create(null) as Record<string, DockerContainerStats>;
+        Object.assign(next, previous);
+        next[sample.id] = sample;
+        // Older Docker versions can report the name instead of the ID.
+        if (sample.name) next[sample.name] = sample;
+        return next;
+      });
     };
 
-    void load();
+    dockerService.startStats(statsDistro, onStats).catch((error) => {
+      // Stats are supplementary; keep showing the last successful sample.
+      console.error("[docker] stats stream failed", error);
+    });
     return () => {
-      cancelled = true;
-      if (timer !== undefined) window.clearTimeout(timer);
+      disposed = true;
+      void dockerService.stopStats(statsDistro).catch(() => undefined);
     };
-  }, [distro, distroRunning, engine?.available, tab, hasRunningContainers]);
+  }, [statsDistro]);
 
   const busy = loading || Boolean(pendingAction);
   const distroUnavailable = distroRunning && engine !== null && !engine.available;

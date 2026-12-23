@@ -9,7 +9,10 @@
 //! human-readable CLI tables. Detection is per distribution, so the same code
 //! works when several distros run their own Docker daemon.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::io::BufRead;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -642,8 +645,48 @@ pub fn container_stats(distro: &str) -> Result<Vec<DockerContainerStats>, Docker
     Ok(stdout.lines().filter_map(parse_stats_line).collect())
 }
 
+/// `docker stats` emits terminal control sequences (cursor home / line clear)
+/// even when its stdout is a pipe; strip them before parsing JSON lines.
+fn strip_ansi_sequences(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            out.push(ch);
+            continue;
+        }
+        match chars.peek() {
+            // CSI sequence: ESC [ ... final byte in 0x40..=0x7E
+            Some('[') => {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            // OSC sequence terminated by BEL
+            Some(']') => {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next == '\u{07}' {
+                        break;
+                    }
+                }
+            }
+            // Two-character escape
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
+        }
+    }
+    out
+}
+
 fn parse_stats_line(line: &str) -> Option<DockerContainerStats> {
-    let value: Value = serde_json::from_str(line.trim()).ok()?;
+    let cleaned = strip_ansi_sequences(line);
+    let value: Value = serde_json::from_str(cleaned.trim()).ok()?;
     let id = str_at(&value, "/ID").or_else(|| str_at(&value, "/Container"))?;
     if id.is_empty() {
         return None;
@@ -839,6 +882,235 @@ pub fn remove_network(distro: &str, network: &str) -> Result<(), DockerError> {
     validate_ref(network, "network")?;
     run_docker(distro, &["network", "rm", network])?;
     Ok(())
+}
+
+// ==================== Snapshot ====================
+
+/// One engine probe plus all four resource lists, fetched through a single
+/// `wsl.exe` shell so a refresh pays the WSL startup cost only once.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerSnapshot {
+    pub engine: DockerEngine,
+    pub containers: Vec<DockerContainer>,
+    pub images: Vec<DockerImage>,
+    pub volumes: Vec<DockerVolume>,
+    pub networks: Vec<DockerNetwork>,
+}
+
+/// Fixed shell script (no user input): run each Docker query once and emit
+/// sections framed by `@@NAME:status` lines.
+const SNAPSHOT_SCRIPT: &str = r#"
+info=$(docker info --format '{{json .}}' 2>&1)
+if [ $? -ne 0 ]; then
+  printf '@@ENGINE:err\n%s\n' "$info"
+  exit 0
+fi
+printf '@@ENGINE:ok\n%s\n' "$info"
+
+ids=$(docker ps -aq --no-trunc 2>/dev/null)
+printf '@@CONTAINERS:ok\n'
+if [ -n "$ids" ]; then
+  out=$(docker inspect --type container $ids 2>/dev/null)
+  if [ -n "$out" ]; then printf '%s\n' "$out"; else printf '[]\n'; fi
+else
+  printf '[]\n'
+fi
+
+ids=$(docker images -aq --no-trunc 2>/dev/null)
+printf '@@IMAGES:ok\n'
+if [ -n "$ids" ]; then
+  out=$(docker image inspect $ids 2>/dev/null)
+  if [ -n "$out" ]; then printf '%s\n' "$out"; else printf '[]\n'; fi
+else
+  printf '[]\n'
+fi
+
+ids=$(docker volume ls -q 2>/dev/null)
+printf '@@VOLUMES:ok\n'
+if [ -n "$ids" ]; then
+  out=$(docker volume inspect $ids 2>/dev/null)
+  if [ -n "$out" ]; then printf '%s\n' "$out"; else printf '[]\n'; fi
+else
+  printf '[]\n'
+fi
+
+ids=$(docker network ls -q --no-trunc 2>/dev/null)
+printf '@@NETWORKS:ok\n'
+if [ -n "$ids" ]; then
+  out=$(docker network inspect $ids 2>/dev/null)
+  if [ -n "$out" ]; then printf '%s\n' "$out"; else printf '[]\n'; fi
+else
+  printf '[]\n'
+fi
+"#;
+
+fn parse_snapshot_sections(stdout: &str) -> Vec<(String, String, String)> {
+    let mut sections: Vec<(String, String, String)> = Vec::new();
+    let mut current: Option<(String, String, String)> = None;
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix("@@") {
+            if let Some(section) = current.take() {
+                sections.push(section);
+            }
+            let (name, status) = rest.split_once(':').unwrap_or((rest, "ok"));
+            current = Some((name.to_string(), status.to_string(), String::new()));
+        } else if let Some(section) = current.as_mut() {
+            section.2.push_str(line);
+            section.2.push('\n');
+        }
+    }
+    if let Some(section) = current.take() {
+        sections.push(section);
+    }
+    sections
+}
+
+fn snapshot_values(sections: &[(String, String, String)], name: &str, what: &str) -> Vec<Value> {
+    sections
+        .iter()
+        .find(|(section_name, _, _)| section_name == name)
+        .and_then(|(_, _, body)| parse_inspect_array(body, what).ok())
+        .unwrap_or_default()
+}
+
+fn parse_snapshot(distro: &str, stdout: &str) -> DockerSnapshot {
+    let sections = parse_snapshot_sections(stdout);
+    let engine = match sections
+        .iter()
+        .find(|(section_name, _, _)| section_name == "ENGINE")
+    {
+        Some((_, status, body)) if status == "ok" => {
+            let value: Value = serde_json::from_str(body.trim()).unwrap_or(Value::Null);
+            DockerEngine {
+                distro: distro.to_string(),
+                available: true,
+                server_version: str_at(&value, "/ServerVersion"),
+                error: None,
+            }
+        }
+        Some((_, _, body)) => DockerEngine {
+            distro: distro.to_string(),
+            available: false,
+            server_version: None,
+            error: Some(classify_failure(distro, body, "")),
+        },
+        None => DockerEngine {
+            distro: distro.to_string(),
+            available: false,
+            server_version: None,
+            error: Some(DockerError::new(
+                DockerErrorKind::CommandFailed,
+                format!("no Docker engine response from '{}'", distro),
+            )),
+        },
+    };
+
+    if !engine.available {
+        return DockerSnapshot {
+            engine,
+            containers: Vec::new(),
+            images: Vec::new(),
+            volumes: Vec::new(),
+            networks: Vec::new(),
+        };
+    }
+
+    DockerSnapshot {
+        containers: snapshot_values(&sections, "CONTAINERS", "container")
+            .into_iter()
+            .map(parse_container)
+            .collect(),
+        images: snapshot_values(&sections, "IMAGES", "image")
+            .into_iter()
+            .map(parse_image)
+            .collect(),
+        volumes: snapshot_values(&sections, "VOLUMES", "volume")
+            .into_iter()
+            .map(parse_volume)
+            .collect(),
+        networks: snapshot_values(&sections, "NETWORKS", "network")
+            .into_iter()
+            .map(parse_network)
+            .collect(),
+        engine,
+    }
+}
+
+fn load_snapshot(distro: &str) -> Result<DockerSnapshot, DockerError> {
+    validate_distro(distro)?;
+    ensure_distro_running(distro)?;
+    let output = wsl_executor()
+        // `--exec` keeps the script as one argv element; `wsl -- sh -c ...`
+        // would run it through the distro's default shell first.
+        .exec_program(distro, None, "sh", &["-c", SNAPSHOT_SCRIPT])
+        .map_err(|error| map_wsl_error(distro, error))?;
+
+    if output.stdout.trim().is_empty() {
+        let error = if output.success {
+            DockerError::new(
+                DockerErrorKind::CommandFailed,
+                format!("no Docker output from '{}'", distro),
+            )
+        } else {
+            classify_failure(distro, &output.stderr, &output.stdout)
+        };
+        return Ok(DockerSnapshot {
+            engine: DockerEngine {
+                distro: distro.to_string(),
+                available: false,
+                server_version: None,
+                error: Some(error),
+            },
+            containers: Vec::new(),
+            images: Vec::new(),
+            volumes: Vec::new(),
+            networks: Vec::new(),
+        });
+    }
+
+    Ok(parse_snapshot(distro, &output.stdout))
+}
+
+// ==================== Live stats stream ====================
+
+/// One long-lived `docker stats` process per distro: Docker pushes a sample
+/// about once per second, so there is no sampling CLI to restart and no
+/// second of startup latency per refresh.
+struct StatsStream {
+    generation: u64,
+    child: std::process::Child,
+}
+
+static STATS_STREAMS: LazyLock<Mutex<HashMap<String, StatsStream>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static STATS_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn stop_stats_stream(distro: &str) {
+    let stream = {
+        let mut streams = STATS_STREAMS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        streams.remove(distro)
+    };
+    if let Some(mut stream) = stream {
+        let _ = stream.child.kill();
+        let _ = stream.child.wait();
+    }
+}
+
+/// Kill every stream (app exit or Docker window close).
+pub fn stop_all_stats_streams() {
+    let streams = {
+        let mut guard = STATS_STREAMS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        std::mem::take(&mut *guard)
+    };
+    for (_, mut stream) in streams {
+        let _ = stream.child.kill();
+        let _ = stream.child.wait();
+    }
 }
 
 // ==================== Tauri commands ====================
@@ -1044,6 +1316,95 @@ pub fn docker_window_target() -> Option<String> {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone()
+}
+
+#[tauri::command]
+pub async fn docker_snapshot(distro: String) -> Result<DockerSnapshot, DockerError> {
+    tokio::task::spawn_blocking(move || load_snapshot(&distro))
+        .await
+        .map_err(|error| DockerError::new(DockerErrorKind::CommandFailed, error.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_stats_start(
+    distro: String,
+    on_event: tauri::ipc::Channel<DockerContainerStats>,
+) -> Result<(), DockerError> {
+    tokio::task::spawn_blocking(move || -> Result<(), DockerError> {
+        validate_distro(&distro)?;
+        ensure_distro_running(&distro)?;
+
+        let wsl_path = crate::settings::get_executable_paths().wsl;
+        let mut command = crate::utils::wsl_command(&wsl_path);
+        command
+            .arg("-d")
+            .arg(&distro)
+            .arg("--exec")
+            .arg("docker")
+            .args(["stats", "--no-trunc", "--format", "{{json .}}"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().map_err(|error| {
+            DockerError::new(
+                DockerErrorKind::Wsl,
+                format!("failed to start docker stats in '{}': {}", distro, error),
+            )
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            DockerError::new(
+                DockerErrorKind::Wsl,
+                format!("docker stats in '{}' has no output pipe", distro),
+            )
+        })?;
+
+        let generation = STATS_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+        {
+            let mut streams = STATS_STREAMS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if let Some(old) = streams.insert(distro.clone(), StatsStream { generation, child }) {
+                let mut old_child = old.child;
+                let _ = old_child.kill();
+                let _ = old_child.wait();
+            }
+        }
+
+        let stream_distro = distro.clone();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                let Some(stats) = parse_stats_line(&line) else {
+                    continue;
+                };
+                if on_event.send(stats).is_err() {
+                    break;
+                }
+            }
+            let leftover = {
+                let mut streams = STATS_STREAMS
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if streams.get(&stream_distro).map(|stream| stream.generation) == Some(generation) {
+                    streams.remove(&stream_distro)
+                } else {
+                    None
+                }
+            };
+            if let Some(mut stream) = leftover {
+                let _ = stream.child.wait();
+            }
+        });
+
+        Ok(())
+    })
+    .await
+    .map_err(|error| DockerError::new(DockerErrorKind::CommandFailed, error.to_string()))?
+}
+
+#[tauri::command]
+pub fn docker_stats_stop(distro: String) {
+    stop_stats_stream(&distro);
 }
 
 // ==================== Tests ====================
@@ -1269,5 +1630,71 @@ mod tests {
         let (used, limit) = parse_memory_usage("224.4MiB / 7.654GiB");
         assert_eq!(used, (224.4_f64 * 1024.0 * 1024.0).round() as u64);
         assert_eq!(limit, (7.654_f64 * 1024.0 * 1024.0 * 1024.0).round() as u64);
+    }
+
+    #[test]
+    fn stats_parser_ignores_terminal_control_sequences() {
+        let line = concat!(
+            "\u{1b}[J\u{1b}[H{\"ID\":\"abc123\",\"Name\":\"web\",\"CPUPerc\":\"1.50%\",",
+            "\"MemUsage\":\"10MiB / 1GiB\",\"MemPerc\":\"0.98%\"}"
+        );
+
+        let stats = parse_stats_line(line).expect("stats line should parse");
+
+        assert_eq!(stats.id, "abc123");
+        assert_eq!(stats.name, "web");
+        assert!((stats.cpu_percent - 1.5).abs() < f64::EPSILON);
+        assert_eq!(stats.memory_used, 10 * 1024 * 1024);
+        assert_eq!(stats.memory_limit, 1024 * 1024 * 1024);
+    }
+
+    #[test]
+    fn parses_snapshot_sections_into_engine_and_lists() {
+        let stdout = concat!(
+            "@@ENGINE:ok\n{\"ServerVersion\":\"29.10.2\"}\n",
+            "@@CONTAINERS:ok\n[{\"Id\":\"abc123\",\"Name\":\"/web\",\"Image\":\"sha256:img\",",
+            "\"Config\":{\"Image\":\"nginx:latest\",\"Cmd\":[\"nginx\"]},",
+            "\"Created\":\"2026-01-01T00:00:00Z\",",
+            "\"State\":{\"Status\":\"running\",\"Running\":true},",
+            "\"HostConfig\":{\"RestartPolicy\":{\"Name\":\"no\"}}}]\n",
+            "@@IMAGES:ok\n[{\"Id\":\"sha256:img\",\"RepoTags\":[\"nginx:latest\"],",
+            "\"RepoDigests\":[],\"Created\":\"2026-01-01T00:00:00Z\",\"Size\":123,",
+            "\"Architecture\":\"amd64\",\"Os\":\"linux\"}]\n",
+            "@@VOLUMES:ok\n[{\"Name\":\"data\",\"Driver\":\"local\",",
+            "\"Mountpoint\":\"/var/lib/docker/volumes/data\",\"Scope\":\"local\"}]\n",
+            "@@NETWORKS:ok\n[{\"Id\":\"n1\",\"Name\":\"bridge\",\"Driver\":\"bridge\",",
+            "\"Scope\":\"local\",\"Internal\":false,\"Containers\":{}}]\n",
+        );
+
+        let snapshot = parse_snapshot("Ubuntu", stdout);
+
+        assert!(snapshot.engine.available);
+        assert_eq!(snapshot.engine.server_version.as_deref(), Some("29.10.2"));
+        assert_eq!(snapshot.containers.len(), 1);
+        assert_eq!(snapshot.containers[0].name, "web");
+        assert_eq!(snapshot.images.len(), 1);
+        assert_eq!(snapshot.volumes.len(), 1);
+        assert_eq!(snapshot.volumes[0].name, "data");
+        assert_eq!(snapshot.networks.len(), 1);
+    }
+
+    #[test]
+    fn snapshot_engine_failure_reports_unavailable_without_resources() {
+        let stdout = concat!(
+            "@@ENGINE:err\n",
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n",
+        );
+
+        let snapshot = parse_snapshot("Ubuntu", stdout);
+
+        assert!(!snapshot.engine.available);
+        assert_eq!(
+            snapshot.engine.error.as_ref().map(|error| error.kind),
+            Some(DockerErrorKind::DaemonUnavailable)
+        );
+        assert!(snapshot.containers.is_empty());
+        assert!(snapshot.images.is_empty());
+        assert!(snapshot.volumes.is_empty());
+        assert!(snapshot.networks.is_empty());
     }
 }

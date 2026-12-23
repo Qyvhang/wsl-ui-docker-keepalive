@@ -2,18 +2,15 @@
  * Tauri wrappers for the Docker backend (src-tauri/src/docker.rs).
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   ContainerActionName,
-  DockerContainer,
   DockerContainerStats,
   DockerEngine,
   DockerError,
   DockerErrorKind,
-  DockerImage,
   DockerLogs,
-  DockerNetwork,
-  DockerVolume,
+  DockerSnapshot,
 } from "../types/docker";
 
 const ERROR_KINDS: DockerErrorKind[] = [
@@ -85,8 +82,8 @@ export const dockerService = {
   engineStatus: (distro: string) =>
     call<DockerEngine>("docker_engine_status", { distro }),
 
-  listContainers: (distro: string, all = true) =>
-    call<DockerContainer[]>("docker_list_containers", { distro, all }),
+  /** Engine probe plus all resource lists in one WSL invocation. */
+  snapshot: (distro: string) => call<DockerSnapshot>("docker_snapshot", { distro }),
 
   containerAction: (distro: string, id: string, action: ContainerActionName) =>
     call<void>("docker_container_action", { distro, id, action }),
@@ -94,24 +91,24 @@ export const dockerService = {
   containerLogs: (distro: string, id: string, tail?: number) =>
     call<DockerLogs>("docker_container_logs", { distro, id, tail }),
 
-  containerStats: (distro: string) =>
-    call<DockerContainerStats[]>("docker_container_stats", { distro }),
+  /** Start the live stats stream; samples arrive through the channel. */
+  startStats: async (distro: string, onStats: (stats: DockerContainerStats) => void) => {
+    const channel = new Channel<DockerContainerStats>();
+    channel.onmessage = onStats;
+    await call<void>("docker_stats_start", { distro, onEvent: channel });
+  },
 
-  listImages: (distro: string) => call<DockerImage[]>("docker_list_images", { distro }),
+  stopStats: (distro: string) => call<void>("docker_stats_stop", { distro }),
 
   removeImage: (distro: string, id: string, force = false) =>
     call<void>("docker_remove_image", { distro, id, force }),
 
   pruneImages: (distro: string) => call<string>("docker_prune_images", { distro }),
 
-  listVolumes: (distro: string) => call<DockerVolume[]>("docker_list_volumes", { distro }),
-
   removeVolume: (distro: string, name: string) =>
     call<void>("docker_remove_volume", { distro, name }),
 
   pruneVolumes: (distro: string) => call<string>("docker_prune_volumes", { distro }),
-
-  listNetworks: (distro: string) => call<DockerNetwork[]>("docker_list_networks", { distro }),
 
   removeNetwork: (distro: string, id: string) =>
     call<void>("docker_remove_network", { distro, id }),

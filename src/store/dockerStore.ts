@@ -125,12 +125,12 @@ export const useDockerStore = create<DockerStore>((set, get) => {
       set({ loading: true, error: null });
 
       try {
-        const engine = await dockerService.engineStatus(distro);
+        const snapshot = await dockerService.snapshot(distro);
         if (token !== loadToken) return;
 
-        if (!engine.available) {
+        if (!snapshot.engine.available) {
           set({
-            engine,
+            engine: snapshot.engine,
             ...emptyResources(),
             loading: false,
             loadedAt: Date.now(),
@@ -138,20 +138,12 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           return;
         }
 
-        const [containers, images, volumes, networks] = await Promise.all([
-          dockerService.listContainers(distro, true),
-          dockerService.listImages(distro),
-          dockerService.listVolumes(distro),
-          dockerService.listNetworks(distro),
-        ]);
-        if (token !== loadToken) return;
-
         set({
-          engine,
-          containers,
-          images,
-          volumes,
-          networks,
+          engine: snapshot.engine,
+          containers: snapshot.containers,
+          images: snapshot.images,
+          volumes: snapshot.volumes,
+          networks: snapshot.networks,
           loading: false,
           loadedAt: Date.now(),
         });
@@ -161,7 +153,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
         set((state) => ({
           loading: false,
           error,
-          // Keep the unavailable panel meaningful even when the status probe
+          // Keep the unavailable panel meaningful even when the snapshot call
           // itself fails instead of returning `available: false`.
           engine: state.engine ?? { distro, available: false, serverVersion: null, error },
         }));

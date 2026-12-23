@@ -83,6 +83,14 @@ export interface DockerNetwork {
   containers: DockerNetworkContainer[];
 }
 
+export interface DockerSnapshot {
+  engine: DockerEngine;
+  containers: DockerContainer[];
+  images: DockerImage[];
+  volumes: DockerVolume[];
+  networks: DockerNetwork[];
+}
+
 export interface DockerLogs {
   stdout: string;
   stderr: string;
