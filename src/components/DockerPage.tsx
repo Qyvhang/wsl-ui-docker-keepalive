@@ -5,7 +5,7 @@
  * labels, status dots and the same button/modal primitives.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useDistroStore } from "../store/distroStore";
@@ -103,7 +103,7 @@ function translateHealth(t: TFunction, health: string): string {
 }
 
 /** Built-in Docker networks cannot be removed. */
-const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
+const BUILTIN_NETWORKS = new Set(["bridge", "host", "none", "nat"]);
 
 export function DockerPage({ onBack }: DockerPageProps) {
   const { t } = useTranslation("docker");
@@ -146,25 +146,23 @@ export function DockerPage({ onBack }: DockerPageProps) {
 
   // Refresh on entry so revisiting the page always reflects the current engine
   // state, even when the previously selected distro is still available.
-  useEffect(() => {
-    const state = useDockerStore.getState();
-    if (state.distro && runningDistros.includes(state.distro)) {
-      void state.refresh();
-    }
-    // Only on first mount; the auto-select effect below handles invalid/missing distros.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Keep the selected distro valid as WSL distros start/stop.
+  const initialCheckDone = useRef(false);
   useEffect(() => {
     if (runningDistros.length === 0) {
-      if (distro) selectDistro(null);
+      // While the distro list is still loading, keep the remembered selection.
+      if (distributions.length > 0 && distro) selectDistro(null);
       return;
     }
     if (!distro || !runningDistros.includes(distro)) {
+      initialCheckDone.current = true;
       selectDistro(runningDistros[0]);
+      return;
     }
-  }, [runningDistros, distro, selectDistro]);
+    if (!initialCheckDone.current) {
+      initialCheckDone.current = true;
+      void refresh();
+    }
+  }, [distributions.length, runningDistros, distro, selectDistro, refresh]);
 
   // A dialog opened against the previous distro must not stay open after the
   // selection changes; the resources it names belong to another engine.
@@ -352,6 +350,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
   );
 
   const renderContainers = () => {
+    if (!distro) return null;
     if (containers.length === 0) {
       return (
         <div className="module-card p-8 text-center text-sm text-theme-text-muted">
@@ -366,7 +365,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
             key={container.id}
             container={container}
             busy={busy}
-            onAction={(action) => confirmContainerAction(distro ?? "", container, action)}
+            onAction={(action) => confirmContainerAction(distro, container, action)}
             onLogs={() => openLogs(container)}
             t={t}
           />
@@ -376,6 +375,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
   };
 
   const renderImages = () => {
+    if (!distro) return null;
     if (images.length === 0) {
       return (
         <div className="module-card p-8 text-center text-sm text-theme-text-muted">
@@ -425,6 +425,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
   };
 
   const renderVolumes = () => {
+    if (!distro) return null;
     if (volumes.length === 0) {
       return (
         <div className="module-card p-8 text-center text-sm text-theme-text-muted">
@@ -459,6 +460,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
   };
 
   const renderNetworks = () => {
+    if (!distro) return null;
     if (networks.length === 0) {
       return (
         <div className="module-card p-8 text-center text-sm text-theme-text-muted">
@@ -626,7 +628,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
         )}
 
         {/* Ready */}
-        {runningDistros.length > 0 && !distroUnavailable && engine?.available && (
+        {runningDistros.length > 0 && !distroUnavailable && distro && engine?.available && (
           <div data-testid="docker-content">
             {renderTabBar()}
             {tab === "containers" && renderContainers()}

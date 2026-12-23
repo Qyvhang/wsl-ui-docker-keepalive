@@ -158,7 +158,14 @@ export const useDockerStore = create<DockerStore>((set, get) => {
         });
       } catch (raw) {
         if (token !== loadToken) return;
-        set({ loading: false, error: normalizeDockerError(raw) });
+        const error = normalizeDockerError(raw);
+        set((state) => ({
+          loading: false,
+          error,
+          // Keep the unavailable panel meaningful even when the status probe
+          // itself fails instead of returning `available: false`.
+          engine: state.engine ?? { distro, available: false, serverVersion: null, error },
+        }));
       }
     },
 

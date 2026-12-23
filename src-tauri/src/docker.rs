@@ -150,6 +150,7 @@ pub enum ContainerAction {
     Restart,
     Kill,
     Remove,
+    Unpause,
 }
 
 impl ContainerAction {
@@ -160,6 +161,7 @@ impl ContainerAction {
             "restart" => Some(Self::Restart),
             "kill" => Some(Self::Kill),
             "remove" => Some(Self::Remove),
+            "unpause" => Some(Self::Unpause),
             _ => None,
         }
     }
@@ -505,6 +507,9 @@ pub fn container_action(
         }
         ContainerAction::Remove => {
             run_docker(distro, &["rm", "-f", container])?;
+        }
+        ContainerAction::Unpause => {
+            run_docker(distro, &["unpause", container])?;
         }
     }
     Ok(())
@@ -915,6 +920,10 @@ mod tests {
         assert_eq!(
             ContainerAction::parse("remove"),
             Some(ContainerAction::Remove)
+        );
+        assert_eq!(
+            ContainerAction::parse("unpause"),
+            Some(ContainerAction::Unpause)
         );
         assert_eq!(ContainerAction::parse("boom"), None);
     }
