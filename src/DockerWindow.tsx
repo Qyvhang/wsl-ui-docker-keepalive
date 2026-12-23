@@ -40,11 +40,31 @@ export function DockerWindow() {
 
   useEffect(() => {
     let disposed = false;
+    let selectionSeq = 0;
 
-    const apply = (distro: string | null | undefined) => {
+    const applyInitial = (distro: string | null | undefined) => {
       if (!disposed && distro) {
         useDockerStore.getState().selectDistro(distro);
       }
+    };
+
+    const selectForCard = async (target: string) => {
+      if (disposed) return;
+      // Already showing this distro: the main window only wants to raise us.
+      if (useDockerStore.getState().distro === target) return;
+
+      const seq = ++selectionSeq;
+      // While this window was unfocused its distro list can lag behind the
+      // main window. Refresh it first, otherwise DockerPage validates the new
+      // distro against stale data and falls back to another running distro.
+      try {
+        await useDistroStore.getState().fetchDistros(true);
+      } catch {
+        // Select anyway; DockerPage will pick a running distro if needed.
+      }
+      if (disposed || seq !== selectionSeq) return;
+      if (useDockerStore.getState().distro === target) return;
+      useDockerStore.getState().selectDistro(target);
     };
 
     // Subscribe before asking for the initial target so a click that lands
@@ -54,15 +74,13 @@ export function DockerWindow() {
       const target = event.payload;
       if (!target) return;
       receivedSelection = true;
-      // Already showing this distro: the main window only wants to raise us.
-      if (useDockerStore.getState().distro === target) return;
-      apply(target);
+      void selectForCard(target);
     });
     void dockerService
       .windowTarget()
       .then((target) => {
         // A selection event that arrived first is newer than the initial target.
-        if (!receivedSelection) apply(target);
+        if (!receivedSelection) applyInitial(target);
       })
       .catch(() => undefined);
 
