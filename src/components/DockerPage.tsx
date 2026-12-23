@@ -111,6 +111,7 @@ const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
 export function DockerPage({ onBack }: DockerPageProps) {
   const { t, i18n } = useTranslation("docker");
   const distributions = useDistroStore((s) => s.distributions);
+  const distroListLoading = useDistroStore((s) => s.isLoading);
   const notifications = useNotificationStore((s) => s.notifications);
   const removeNotification = useNotificationStore((s) => s.removeNotification);
 
@@ -618,8 +619,15 @@ export function DockerPage({ onBack }: DockerPageProps) {
           </div>
         )}
 
+        {/* Distro list is still loading */}
+        {distributions.length === 0 && distroListLoading && (
+          <div className="flex items-center justify-center py-16">
+            <LoadingSpinner size="md" label={t("loading")} />
+          </div>
+        )}
+
         {/* No running distro */}
-        {runningDistros.length === 0 && (
+        {runningDistros.length === 0 && distributions.length > 0 && (
           <div className="module-card p-10 text-center max-w-xl mx-auto mt-10" data-testid="docker-empty-distro">
             <ContainerIcon size="xl" className="mx-auto text-theme-text-muted mb-3" />
             <h2 className="text-sm font-semibold text-theme-text-primary mb-1">
@@ -787,6 +795,10 @@ function ContainerCard({
   )
     ? t(`state.${container.state}` as string)
     : container.state;
+  const healthText =
+    container.health && container.health !== "none"
+      ? translateHealth(t, container.health)
+      : null;
 
   const compose = container.composeProject
     ? `${container.composeProject}${container.composeService ? ` / ${container.composeService}` : ""}`
@@ -810,9 +822,7 @@ function ContainerCard({
                 : "badge-offline"
           } shrink-0`}
         >
-          {container.health
-            ? `${stateLabel} · ${translateHealth(t, container.health)}`
-            : stateLabel}
+          {healthText ? `${stateLabel} · ${healthText}` : stateLabel}
         </span>
       </div>
 
@@ -918,12 +928,17 @@ function ImageRow({
   locale,
   onDelete,
 }: RowCommon & { image: DockerImage; onDelete: () => void }) {
-  const name = image.repoTags[0] ?? null;
   return (
     <tr className="border-b border-theme-border-primary/60 last:border-b-0 hover:bg-theme-bg-hover/40">
       <td className="px-4 py-3">
-        {name ? (
-          <span className="font-mono text-theme-text-primary">{name}</span>
+        {image.repoTags.length > 0 ? (
+          <span className="flex flex-wrap gap-x-2 gap-y-1">
+            {image.repoTags.map((tag) => (
+              <span key={tag} className="font-mono text-theme-text-primary">
+                {tag}
+              </span>
+            ))}
+          </span>
         ) : (
           <span className="badge-offline">{t("images.dangling")}</span>
         )}
