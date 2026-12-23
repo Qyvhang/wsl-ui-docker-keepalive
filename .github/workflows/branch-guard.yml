@@ -1,0 +1,19 @@
+name: Branch Guard
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  only-dev-to-main:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only dev may be merged into main
+        if: github.event.pull_request.head.ref != 'dev'
+        run: |
+          echo "Pull requests into main must come from the dev branch."
+          echo "Develop on dev (or feature branches targeting dev), then open dev -> main."
+          exit 1
