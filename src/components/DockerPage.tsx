@@ -101,6 +101,16 @@ function translateHealth(t: TFunction, health: string): string {
   return translated === key ? health : translated;
 }
 
+/** Own-property lookup so names like `constructor` never hit Object.prototype. */
+function statsFor(
+  map: Record<string, DockerContainerStats>,
+  container: DockerContainer,
+): DockerContainerStats | undefined {
+  if (Object.prototype.hasOwnProperty.call(map, container.id)) return map[container.id];
+  if (Object.prototype.hasOwnProperty.call(map, container.name)) return map[container.name];
+  return undefined;
+}
+
 /** Built-in Docker networks cannot be removed. */
 const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
 
@@ -188,7 +198,7 @@ export function DockerPage() {
         try {
           const samples = await dockerService.containerStats(distro);
           if (cancelled) return;
-          const next: Record<string, DockerContainerStats> = {};
+          const next = Object.create(null) as Record<string, DockerContainerStats>;
           for (const sample of samples) {
             next[sample.id] = sample;
             // Older Docker versions can report the name instead of the ID.
@@ -409,7 +419,7 @@ export function DockerPage() {
             key={container.id}
             container={container}
             busy={busy}
-            stats={statsByContainer[container.id] ?? statsByContainer[container.name]}
+            stats={statsFor(statsByContainer, container)}
             onAction={(action) => confirmContainerAction(distro, container, action)}
             onLogs={() => openLogs(container)}
             t={t}
