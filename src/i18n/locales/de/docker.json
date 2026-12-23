@@ -84,7 +84,8 @@
     "pruneTitle": "Verwaiste Images entfernen",
     "pruneMessage": "Alle verwaisten (nicht getaggten) Images entfernen?",
     "deleteTitle": "Image löschen",
-    "deleteMessage": "Image \"{{name}}\" löschen?"
+    "deleteMessage": "Image \"{{name}}\" löschen?",
+    "deleteAllTags": "Alle Tags dieses Images werden beim Löschen entfernt."
   },
   "volumes": {
     "empty": "Keine Volumes in dieser Distribution gefunden.",

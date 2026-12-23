@@ -84,7 +84,8 @@
     "pruneTitle": "Prune dangling images",
     "pruneMessage": "Remove all dangling (untagged) images?",
     "deleteTitle": "Delete image",
-    "deleteMessage": "Delete image \"{{name}}\"?"
+    "deleteMessage": "Delete image \"{{name}}\"?",
+    "deleteAllTags": "All tags of this image will be removed when you delete it."
   },
   "volumes": {
     "empty": "No volumes found in this distribution.",

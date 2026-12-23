@@ -194,7 +194,7 @@ export function DockerPage() {
     let timer: number | undefined;
 
     const load = async () => {
-      if (!document.hidden) {
+      if (!document.hidden && document.hasFocus()) {
         try {
           const samples = await dockerService.containerStats(distro);
           if (cancelled) return;
@@ -462,12 +462,14 @@ export function DockerPage() {
                 onDelete={() =>
                   askConfirm(distro ?? "", {
                     title: t("images.deleteTitle"),
-                    message: t("images.deleteMessage", {
-                      name:
-                        image.repoTags.length > 0
-                          ? image.repoTags.join(", ")
-                          : shortId(image.id),
-                    }),
+                    message:
+                      t("images.deleteMessage", {
+                        name:
+                          image.repoTags.length > 0
+                            ? image.repoTags.join(", ")
+                            : shortId(image.id),
+                      }) +
+                      (image.repoTags.length > 1 ? `\n${t("images.deleteAllTags")}` : ""),
                     confirmLabel: t("action.delete"),
                     danger: true,
                     onConfirm: (dialogDistro) => {
@@ -559,7 +561,12 @@ export function DockerPage() {
   };
 
   const logsText = logsData
-    ? [logsData.stdout, logsData.stderr].filter((part) => part.trim().length > 0).join("\n")
+    ? [
+        logsData.stdout.trim() ? logsData.stdout.trimEnd() : "",
+        logsData.stderr.trim() ? `[stderr]\n${logsData.stderr.trimEnd()}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
     : "";
 
   return (

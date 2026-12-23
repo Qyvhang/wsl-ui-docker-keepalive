@@ -21,14 +21,19 @@ export function DockerWindow() {
   // poll quietly and refresh immediately when WSL state changes.
   useEffect(() => {
     const refresh = () => {
-      if (document.hidden) return;
+      // Hidden or unfocused windows stay quiet; focus/visibility brings them current.
+      if (document.hidden || !document.hasFocus()) return;
       void fetchDistros(true);
     };
     refresh();
     const timer = window.setInterval(refresh, 5000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
     const unlisten = listen("distro-state-changed", refresh);
     return () => {
       window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
       void unlisten.then((fn) => fn());
     };
   }, [fetchDistros]);

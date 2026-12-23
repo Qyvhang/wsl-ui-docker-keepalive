@@ -84,7 +84,8 @@
     "pruneTitle": "ダングリングイメージを削除",
     "pruneMessage": "すべてのダングリング (タグなし) イメージを削除しますか？",
     "deleteTitle": "イメージを削除",
-    "deleteMessage": "イメージ \"{{name}}\" を削除しますか？"
+    "deleteMessage": "イメージ \"{{name}}\" を削除しますか？",
+    "deleteAllTags": "このイメージを削除すると、このイメージのすべてのタグも削除されます。"
   },
   "volumes": {
     "empty": "このディストリビューションにボリュームは見つかりません。",

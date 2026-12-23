@@ -84,7 +84,8 @@
     "pruneTitle": "Usuń wiszące obrazy",
     "pruneMessage": "Usunąć wszystkie wiszące (nieoznaczone) obrazy?",
     "deleteTitle": "Usuń obraz",
-    "deleteMessage": "Usunąć obraz „{{name}}”?"
+    "deleteMessage": "Usunąć obraz „{{name}}”?",
+    "deleteAllTags": "Wszystkie tagi tego obrazu zostaną usunięte, gdy go usuniesz."
   },
   "volumes": {
     "empty": "Nie znaleziono woluminów w tej dystrybucji.",

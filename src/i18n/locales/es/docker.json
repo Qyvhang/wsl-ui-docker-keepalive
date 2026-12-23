@@ -84,7 +84,8 @@
     "pruneTitle": "Depurar imágenes sin etiqueta",
     "pruneMessage": "¿Eliminar todas las imágenes sin etiqueta (no etiquetadas)?",
     "deleteTitle": "Eliminar imagen",
-    "deleteMessage": "¿Eliminar la imagen \"{{name}}\"?"
+    "deleteMessage": "¿Eliminar la imagen \"{{name}}\"?",
+    "deleteAllTags": "Todas las etiquetas de esta imagen se eliminarán cuando la elimines."
   },
   "volumes": {
     "empty": "No se encontraron volúmenes en esta distribución.",

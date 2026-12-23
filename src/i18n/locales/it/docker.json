@@ -84,7 +84,8 @@
     "pruneTitle": "Rimuovi immagini senza tag",
     "pruneMessage": "Rimuovere tutte le immagini senza tag?",
     "deleteTitle": "Elimina immagine",
-    "deleteMessage": "Eliminare l'immagine \"{{name}}\"?"
+    "deleteMessage": "Eliminare l'immagine \"{{name}}\"?",
+    "deleteAllTags": "Tutti i tag di questa immagine verranno rimossi quando la elimini."
   },
   "volumes": {
     "empty": "Nessun volume trovato in questa distribuzione.",

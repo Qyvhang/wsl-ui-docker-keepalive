@@ -84,7 +84,8 @@
     "pruneTitle": "Purger les images orphelines",
     "pruneMessage": "Supprimer toutes les images orphelines (non étiquetées) ?",
     "deleteTitle": "Supprimer l'image",
-    "deleteMessage": "Supprimer l'image « {{name}} » ?"
+    "deleteMessage": "Supprimer l'image « {{name}} » ?",
+    "deleteAllTags": "Toutes les étiquettes de cette image seront supprimées lorsque vous la supprimerez."
   },
   "volumes": {
     "empty": "Aucun volume trouvé dans cette distribution.",

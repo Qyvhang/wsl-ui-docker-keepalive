@@ -24,9 +24,6 @@ use crate::wsl::WslError;
 /// Distro the Docker window should open with (or switch to when it already exists).
 static DOCKER_WINDOW_TARGET: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 
-/// Serialises window creation so two rapid clicks cannot build the same label twice.
-static DOCKER_WINDOW_CREATE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
-
 const DEFAULT_LOG_TAIL: usize = 200;
 const MAX_LOG_TAIL: usize = 10_000;
 /// Upper bound for each captured stream, so a chatty container cannot send an
@@ -946,42 +943,51 @@ pub async fn docker_remove_network(distro: String, id: String) -> Result<(), Doc
 #[tauri::command]
 pub async fn open_docker_window(app: AppHandle, distro: String) -> Result<(), DockerError> {
     validate_distro(&distro)?;
-    let _create_guard = DOCKER_WINDOW_CREATE
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
 
     if let Some(window) = app.get_webview_window("docker") {
-        if let Ok(mut target) = DOCKER_WINDOW_TARGET.lock() {
-            *target = Some(distro.clone());
-        }
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        // Always emit: the window compares the target with the distro it is
-        // currently showing, so the same distro only raises the window while a
-        // different one (or one changed in-window) switches over.
-        let _ = window.emit("docker-select-distro", &distro);
+        focus_existing_docker_window(&window, &distro);
         return Ok(());
     }
 
-    if let Ok(mut target) = DOCKER_WINDOW_TARGET.lock() {
-        *target = Some(distro);
-    }
+    *DOCKER_WINDOW_TARGET
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(distro.clone());
 
-    WebviewWindowBuilder::new(&app, "docker", WebviewUrl::App("index.html".into()))
+    match WebviewWindowBuilder::new(&app, "docker", WebviewUrl::App("index.html".into()))
         .title("Docker — WSL UI")
         .inner_size(1280.0, 840.0)
         .min_inner_size(960.0, 600.0)
         .center()
         .build()
-        .map_err(|e| {
-            DockerError::new(
-                DockerErrorKind::Wsl,
-                format!("failed to open the Docker window: {}", e),
-            )
-        })?;
+    {
+        Ok(_) => Ok(()),
+        Err(build_error) => {
+            // Two clicks can race creating the same label; if the other call
+            // won, just treat this one as focusing the existing window.
+            if let Some(window) = app.get_webview_window("docker") {
+                focus_existing_docker_window(&window, &distro);
+                Ok(())
+            } else {
+                Err(DockerError::new(
+                    DockerErrorKind::Wsl,
+                    format!("failed to open the Docker window: {}", build_error),
+                ))
+            }
+        }
+    }
+}
 
-    Ok(())
+fn focus_existing_docker_window(window: &tauri::WebviewWindow, distro: &str) {
+    *DOCKER_WINDOW_TARGET
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(distro.to_string());
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    // Always emit: the window compares the target with the distro it is
+    // currently showing, so the same distro only raises the window while a
+    // different one (or one changed in-window) switches over.
+    let _ = window.emit("docker-select-distro", distro);
 }
 
 /// Initial distro for a freshly created Docker window.
@@ -989,8 +995,8 @@ pub async fn open_docker_window(app: AppHandle, distro: String) -> Result<(), Do
 pub fn docker_window_target() -> Option<String> {
     DOCKER_WINDOW_TARGET
         .lock()
-        .map(|target| target.clone())
-        .unwrap_or(None)
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
 }
 
 // ==================== Tests ====================

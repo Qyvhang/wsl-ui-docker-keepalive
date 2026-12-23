@@ -84,7 +84,8 @@
     "pruneTitle": "Remover imagens sem tag",
     "pruneMessage": "Remover todas as imagens sem tag (dangling)?",
     "deleteTitle": "Excluir imagem",
-    "deleteMessage": "Excluir a imagem \"{{name}}\"?"
+    "deleteMessage": "Excluir a imagem \"{{name}}\"?",
+    "deleteAllTags": "Todas as tags desta imagem serão removidas ao excluí-la."
   },
   "volumes": {
     "empty": "Nenhum volume encontrado nesta distribuição.",

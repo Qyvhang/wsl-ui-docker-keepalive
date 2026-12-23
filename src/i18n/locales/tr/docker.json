@@ -84,7 +84,8 @@
     "pruneTitle": "Sahipsiz imajları temizle",
     "pruneMessage": "Tüm sahipsiz (etiketsiz) imajlar kaldırılsın mı?",
     "deleteTitle": "İmajı sil",
-    "deleteMessage": "\"{{name}}\" imajı silinsin mi?"
+    "deleteMessage": "\"{{name}}\" imajı silinsin mi?",
+    "deleteAllTags": "Bu imajı sildiğinizde tüm etiketleri kaldırılacaktır."
   },
   "volumes": {
     "empty": "Bu dağıtımda birim bulunamadı.",

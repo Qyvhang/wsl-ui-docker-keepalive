@@ -84,7 +84,8 @@
     "pruneTitle": "清理悬空镜像",
     "pruneMessage": "删除所有悬空（无标签）镜像？",
     "deleteTitle": "删除镜像",
-    "deleteMessage": "确定删除镜像“{{name}}”吗？"
+    "deleteMessage": "确定删除镜像“{{name}}”吗？",
+    "deleteAllTags": "删除该镜像时会一并移除它的全部标签。"
   },
   "volumes": {
     "empty": "该发行版中没有数据卷。",
