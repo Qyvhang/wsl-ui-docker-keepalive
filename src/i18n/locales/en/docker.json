@@ -61,6 +61,10 @@
     "delete": "Delete",
     "unpause": "Resume"
   },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Memory"
+  },
   "column": {
     "name": "Name",
     "id": "ID",

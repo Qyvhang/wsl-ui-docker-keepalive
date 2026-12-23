@@ -13,6 +13,7 @@ import { useDockerStore, type DockerTab } from "../store/dockerStore";
 import type {
   ContainerActionName,
   DockerContainer,
+  DockerContainerStats,
   DockerError,
   DockerImage,
   DockerLogs,
@@ -126,6 +127,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
   const loading = useDockerStore((s) => s.loading);
   const error = useDockerStore((s) => s.error);
   const pendingAction = useDockerStore((s) => s.pendingAction);
+  const loadedAt = useDockerStore((s) => s.loadedAt);
   const setTab = useDockerStore((s) => s.setTab);
   const selectDistro = useDockerStore((s) => s.selectDistro);
   const refresh = useDockerStore((s) => s.refresh);
@@ -150,6 +152,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
   const [logsData, setLogsData] = useState<DockerLogs | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<DockerError | null>(null);
+  const [statsByContainer, setStatsByContainer] = useState<Record<string, DockerContainerStats>>({});
 
   // Refresh the WSL distro list when the page opens so distros started outside
   // the app show up here.
@@ -177,7 +180,35 @@ export function DockerPage({ onBack }: DockerPageProps) {
     setLogsData(null);
     setLogsError(null);
     setLogsLoading(false);
+    setStatsByContainer({});
   }, [distro]);
+
+  // Live CPU / memory samples for running containers (`docker stats` needs a
+  // second of its own, so it is polled separately from the resource lists).
+  useEffect(() => {
+    if (!distro || !engine?.available || tab !== "containers") return;
+    let cancelled = false;
+
+    const load = async () => {
+      if (document.hidden) return;
+      try {
+        const samples = await dockerService.containerStats(distro);
+        if (cancelled) return;
+        const next: Record<string, DockerContainerStats> = {};
+        for (const sample of samples) next[sample.id] = sample;
+        setStatsByContainer(next);
+      } catch {
+        // Stats are supplementary; keep showing the last successful sample.
+      }
+    };
+
+    void load();
+    const timer = window.setInterval(() => void load(), 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [distro, engine?.available, tab, loadedAt]);
 
   const busy = loading || Boolean(pendingAction);
   const distroUnavailable = Boolean(distro) && engine !== null && !engine.available;
@@ -378,6 +409,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
             key={container.id}
             container={container}
             busy={busy}
+            stats={statsByContainer[container.id]}
             onAction={(action) => confirmContainerAction(distro, container, action)}
             onLogs={() => openLogs(container)}
             t={t}
@@ -779,11 +811,13 @@ interface RowCommon {
 function ContainerCard({
   container,
   busy,
+  stats,
   onAction,
   onLogs,
   t,
 }: RowCommon & {
   container: DockerContainer;
+  stats?: DockerContainerStats;
   onAction: (action: ContainerActionName) => void;
   onLogs: () => void;
 }) {
@@ -854,6 +888,27 @@ function ContainerCard({
           ))
         )}
       </div>
+
+      {container.running && (
+        <div className="grid grid-cols-2 gap-3">
+          <StatBar
+            label={t("stats.cpu")}
+            valueText={stats ? `${stats.cpuPercent.toFixed(1)}%` : "—"}
+            percent={stats ? stats.cpuPercent : null}
+            barClassName="bg-theme-status-warning"
+          />
+          <StatBar
+            label={t("stats.memory")}
+            valueText={
+              stats
+                ? `${formatBytes(stats.memoryUsed)} / ${formatBytes(stats.memoryLimit)} · ${stats.memoryPercent.toFixed(1)}%`
+                : "—"
+            }
+            percent={stats ? stats.memoryPercent : null}
+            barClassName="bg-theme-accent-primary"
+          />
+        </div>
+      )}
 
       <div className="mt-auto flex items-center gap-1.5 border-t border-theme-border-primary pt-3">
         {kind === "running" || kind === "restarting" ? (
@@ -1044,6 +1099,38 @@ function NetworkRow({
           disabled={busy || builtin}
           onClick={onDelete}
           data-testid={`network-delete-${network.name}`}
+        />
+      </div>
+    </div>
+  );
+}
+function StatBar({
+  label,
+  valueText,
+  percent,
+  barClassName,
+}: {
+  label: string;
+  valueText: string;
+  percent: number | null;
+  barClassName: string;
+}) {
+  const width = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+  return (
+    <div className="min-w-0">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="data-label">{label}</span>
+        <span
+          className="truncate font-mono text-[10px] text-theme-text-secondary"
+          title={valueText}
+        >
+          {valueText}
+        </span>
+      </div>
+      <div className="mt-1 h-1 overflow-hidden rounded-full bg-theme-bg-tertiary">
+        <div
+          className={`h-full rounded-full transition-all duration-500 ${barClassName}`}
+          style={{ width: `${width}%` }}
         />
       </div>
     </div>

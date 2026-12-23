@@ -606,6 +606,7 @@ fn main() {
             docker::docker_list_containers,
             docker::docker_container_action,
             docker::docker_container_logs,
+            docker::docker_container_stats,
             docker::docker_list_images,
             docker::docker_remove_image,
             docker::docker_prune_images,

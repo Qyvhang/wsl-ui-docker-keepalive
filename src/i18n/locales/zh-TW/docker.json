@@ -61,6 +61,10 @@
     "delete": "刪除",
     "unpause": "繼續執行"
   },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "記憶體"
+  },
   "column": {
     "name": "名稱",
     "id": "ID",

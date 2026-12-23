@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   ContainerActionName,
   DockerContainer,
+  DockerContainerStats,
   DockerEngine,
   DockerError,
   DockerErrorKind,
@@ -91,6 +92,9 @@ export const dockerService = {
 
   containerLogs: (distro: string, id: string, tail?: number) =>
     call<DockerLogs>("docker_container_logs", { distro, id, tail }),
+
+  containerStats: (distro: string) =>
+    call<DockerContainerStats[]>("docker_container_stats", { distro }),
 
   listImages: (distro: string) => call<DockerImage[]>("docker_list_images", { distro }),
 

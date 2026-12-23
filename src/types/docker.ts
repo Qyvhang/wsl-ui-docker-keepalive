@@ -87,4 +87,13 @@ export interface DockerLogs {
   stderr: string;
 }
 
+export interface DockerContainerStats {
+  id: string;
+  name: string;
+  cpuPercent: number;
+  memoryUsed: number;
+  memoryLimit: number;
+  memoryPercent: number;
+}
+
 export type ContainerActionName = "start" | "stop" | "restart" | "kill" | "remove" | "unpause";

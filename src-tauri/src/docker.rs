@@ -143,6 +143,17 @@ pub struct DockerLogs {
     pub stderr: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerContainerStats {
+    pub id: String,
+    pub name: String,
+    pub cpu_percent: f64,
+    pub memory_used: u64,
+    pub memory_limit: u64,
+    pub memory_percent: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContainerAction {
     Start,
@@ -555,6 +566,102 @@ fn truncate_stream(value: String) -> String {
     result
 }
 
+/// Current CPU and memory usage of every running container in the distribution.
+///
+/// `docker stats --no-stream` takes about a second (it samples twice), so call
+/// this on its own polling cadence rather than on every list refresh.
+pub fn container_stats(distro: &str) -> Result<Vec<DockerContainerStats>, DockerError> {
+    validate_distro(distro)?;
+    let stdout = run_docker(
+        distro,
+        &[
+            "stats",
+            "--no-stream",
+            "--no-trunc",
+            "--format",
+            "{{json .}}",
+        ],
+    )?;
+    Ok(stdout.lines().filter_map(parse_stats_line).collect())
+}
+
+fn parse_stats_line(line: &str) -> Option<DockerContainerStats> {
+    let value: Value = serde_json::from_str(line.trim()).ok()?;
+    let id = str_at(&value, "/ID").or_else(|| str_at(&value, "/Container"))?;
+    if id.is_empty() {
+        return None;
+    }
+    let (memory_used, memory_limit) = value
+        .get("MemUsage")
+        .and_then(Value::as_str)
+        .map(parse_memory_usage)
+        .unwrap_or((0, 0));
+
+    Some(DockerContainerStats {
+        id,
+        name: str_at(&value, "/Name").unwrap_or_default(),
+        cpu_percent: value
+            .get("CPUPerc")
+            .and_then(Value::as_str)
+            .map(parse_percent)
+            .unwrap_or(0.0),
+        memory_used,
+        memory_limit,
+        memory_percent: value
+            .get("MemPerc")
+            .and_then(Value::as_str)
+            .map(parse_percent)
+            .unwrap_or(0.0),
+    })
+}
+
+fn parse_percent(text: &str) -> f64 {
+    text.trim()
+        .trim_end_matches('%')
+        .trim()
+        .parse()
+        .unwrap_or(0.0)
+}
+
+fn parse_memory_usage(text: &str) -> (u64, u64) {
+    let mut parts = text.split(" / ");
+    let used = parts.next().map(parse_docker_size).unwrap_or(0);
+    let limit = parts.next().map(parse_docker_size).unwrap_or(0);
+    (used, limit)
+}
+
+/// Parse Docker CLI size strings such as `47.68MiB`, `471kB`, `15.6GiB`.
+/// Docker reports memory in binary units (KiB/MiB/GiB) and I/O in decimal
+/// units (kB/MB/GB), so both families are accepted.
+fn parse_docker_size(text: &str) -> u64 {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let split_at = trimmed
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(split_at);
+    let value: f64 = number.parse().unwrap_or(0.0);
+    let multiplier = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 1.0,
+        "kb" | "k" => 1_000.0,
+        "mb" | "m" => 1_000_000.0,
+        "gb" | "g" => 1_000_000_000.0,
+        "tb" | "t" => 1_000_000_000_000.0,
+        "kib" => 1024.0,
+        "mib" => 1024.0 * 1024.0,
+        "gib" => 1024.0 * 1024.0 * 1024.0,
+        "tib" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => 1.0,
+    };
+    if value <= 0.0 {
+        0
+    } else {
+        (value * multiplier).round() as u64
+    }
+}
+
 // ==================== Images ====================
 
 pub fn list_images(distro: &str) -> Result<Vec<DockerImage>, DockerError> {
@@ -727,6 +834,16 @@ pub async fn docker_container_logs(
     validate_distro(&distro)?;
     validate_ref(&id, "container")?;
     tokio::task::spawn_blocking(move || container_logs(&distro, &id, tail))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_container_stats(
+    distro: String,
+) -> Result<Vec<DockerContainerStats>, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || container_stats(&distro))
         .await
         .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
 }
@@ -989,5 +1106,41 @@ mod tests {
             "",
         );
         assert_eq!(socket_denied.kind, DockerErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn parses_docker_stats_line() {
+        let line = r#"{"BlockIO":"110MB / 471kB","CPUPerc":"0.45%","Container":"abc123","ID":"abc123","MemPerc":"0.61%","MemUsage":"47.68MiB / 7.654GiB","Name":"web","NetIO":"84.7kB / 57.4kB","PIDs":"9"}"#;
+        let stats = parse_stats_line(line).unwrap();
+        assert_eq!(stats.id, "abc123");
+        assert_eq!(stats.name, "web");
+        assert!((stats.cpu_percent - 0.45).abs() < 1e-9);
+        assert!((stats.memory_percent - 0.61).abs() < 1e-9);
+        assert_eq!(
+            stats.memory_used,
+            (47.68_f64 * 1024.0 * 1024.0).round() as u64
+        );
+        assert_eq!(
+            stats.memory_limit,
+            (7.654_f64 * 1024.0 * 1024.0 * 1024.0).round() as u64
+        );
+    }
+
+    #[test]
+    fn parses_docker_sizes_in_binary_and_decimal_units() {
+        assert_eq!(parse_docker_size("0B"), 0);
+        assert_eq!(parse_docker_size("471kB"), 471_000);
+        assert_eq!(
+            parse_docker_size("47.68MiB"),
+            (47.68_f64 * 1024.0 * 1024.0).round() as u64
+        );
+        assert_eq!(parse_docker_size("1GiB"), 1024 * 1024 * 1024);
+    }
+
+    #[test]
+    fn memory_usage_splits_used_and_limit() {
+        let (used, limit) = parse_memory_usage("224.4MiB / 7.654GiB");
+        assert_eq!(used, (224.4_f64 * 1024.0 * 1024.0).round() as u64);
+        assert_eq!(limit, (7.654_f64 * 1024.0 * 1024.0 * 1024.0).round() as u64);
     }
 }
