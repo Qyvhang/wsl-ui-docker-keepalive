@@ -21,10 +21,12 @@ import type {
   DockerVolume,
 } from "../types/docker";
 import { dockerService, normalizeDockerError } from "../services/dockerService";
+import { useNotificationStore } from "../store/notificationStore";
 import { Button, IconButton } from "./ui/Button";
 import { Modal } from "./ui/Modal";
 import { LoadingSpinner } from "./ui/States";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { NotificationBanner } from "./NotificationBanner";
 import {
   ChevronLeftIcon,
   CloseIcon,
@@ -75,12 +77,12 @@ function shortId(id: string): string {
   return bare.slice(0, 12);
 }
 
-function formatDate(value: string | null): string {
+function formatDate(value: string | null, locale?: string): string {
   if (!value) return "—";
   const normalized = value.replace(/(\.\d{3})\d+/, "$1");
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+  return date.toLocaleString(locale);
 }
 
 function portLabel(port: DockerPortBinding): string {
@@ -107,8 +109,10 @@ function translateHealth(t: TFunction, health: string): string {
 const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
 
 export function DockerPage({ onBack }: DockerPageProps) {
-  const { t } = useTranslation("docker");
+  const { t, i18n } = useTranslation("docker");
   const distributions = useDistroStore((s) => s.distributions);
+  const notifications = useNotificationStore((s) => s.notifications);
+  const removeNotification = useNotificationStore((s) => s.removeNotification);
 
   const distro = useDockerStore((s) => s.distro);
   const engine = useDockerStore((s) => s.engine);
@@ -172,6 +176,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
     setLogsTarget(null);
     setLogsData(null);
     setLogsError(null);
+    setLogsLoading(false);
   }, [distro]);
 
   const busy = loading || Boolean(pendingAction);
@@ -198,7 +203,10 @@ export function DockerPage({ onBack }: DockerPageProps) {
 
   // Load logs when the modal opens, the tail size changes, or the distro changes.
   useEffect(() => {
-    if (!logsTarget || logsTarget.distro !== distro) return;
+    if (!logsTarget || logsTarget.distro !== distro) {
+      setLogsLoading(false);
+      return;
+    }
     let cancelled = false;
     setLogsLoading(true);
     setLogsError(null);
@@ -223,10 +231,14 @@ export function DockerPage({ onBack }: DockerPageProps) {
     if (!current) return;
     setLogsData(null);
     setLogsError(null);
+    setLogsLoading(true);
     setLogsTarget({ distro: current, container });
   }, []);
 
-  const closeLogs = useCallback(() => setLogsTarget(null), []);
+  const closeLogs = useCallback(() => {
+    setLogsLoading(false);
+    setLogsTarget(null);
+  }, []);
 
   const askConfirm = useCallback((state: Omit<ConfirmState, "distro">) => {
     const current = useDockerStore.getState().distro;
@@ -369,6 +381,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
             onAction={(action) => confirmContainerAction(distro, container, action)}
             onLogs={() => openLogs(container)}
             t={t}
+            locale={i18n.language}
           />
         ))}
       </div>
@@ -403,6 +416,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
                 image={image}
                 busy={busy}
                 t={t}
+                locale={i18n.language}
                 onDelete={() =>
                   askConfirm({
                     title: t("images.deleteTitle"),
@@ -413,7 +427,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
                     danger: true,
                     onConfirm: (dialogDistro) => {
                       setConfirm(null);
-                      void removeImage(dialogDistro, image.id);
+                      void removeImage(dialogDistro, image.repoTags[0] ?? image.id);
                     },
                   })
                 }
@@ -442,6 +456,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
             volume={volume}
             busy={busy}
             t={t}
+            locale={i18n.language}
             onDelete={() =>
               askConfirm({
                 title: t("volumes.deleteTitle"),
@@ -477,6 +492,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
             network={network}
             busy={busy}
             t={t}
+            locale={i18n.language}
             onDelete={() =>
               askConfirm({
                 title: t("networks.deleteTitle"),
@@ -566,6 +582,18 @@ export function DockerPage({ onBack }: DockerPageProps) {
       </header>
 
       <main className="flex-1 overflow-auto px-6 py-5">
+        {/* Notifications raised while on this page (e.g. prune results) */}
+        {notifications.map((notification) => (
+          <NotificationBanner
+            key={notification.id}
+            type={notification.type}
+            title={notification.title}
+            message={notification.message}
+            autoDismiss={notification.autoDismiss}
+            onDismiss={() => removeNotification(notification.id)}
+          />
+        ))}
+
         {/* Action / refresh error */}
         {error && (
           <div
@@ -621,8 +649,8 @@ export function DockerPage({ onBack }: DockerPageProps) {
           </div>
         )}
 
-        {/* Loading first snapshot */}
-        {runningDistros.length > 0 && !distroUnavailable && loading && !engine && (
+        {/* Loading first snapshot (or waiting for the distro selection) */}
+        {runningDistros.length > 0 && !distroUnavailable && (!engine || !distro) && (
           <div className="flex items-center justify-center py-16">
             <LoadingSpinner size="md" label={t("loading")} />
           </div>
@@ -671,7 +699,10 @@ export function DockerPage({ onBack }: DockerPageProps) {
             <select
               id="docker-log-tail"
               value={logsTail}
-              onChange={(event) => setLogsTail(Number(event.target.value))}
+              onChange={(event) => {
+                setLogsLoading(true);
+                setLogsTail(Number(event.target.value));
+              }}
               className="bg-theme-bg-tertiary border border-theme-border-secondary rounded-md px-2 py-1 text-xs text-theme-text-primary focus:outline-none focus:border-theme-border-accent"
             >
               {[100, 200, 500, 1000, 2000].map((n) => (
@@ -730,6 +761,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
 interface RowCommon {
   busy: boolean;
   t: TFunction;
+  locale: string;
 }
 
 function ContainerCard({
@@ -844,15 +876,17 @@ function ContainerCard({
             {t("action.start")}
           </Button>
         )}
-        <IconButton
-          icon={<ResetIcon size="sm" />}
-          label={t("action.restart")}
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() => onAction("restart")}
-          data-testid={`container-restart-${container.name}`}
-        />
+        {kind !== "paused" && (
+          <IconButton
+            icon={<ResetIcon size="sm" />}
+            label={t("action.restart")}
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => onAction("restart")}
+            data-testid={`container-restart-${container.name}`}
+          />
+        )}
         <IconButton
           icon={<TerminalIcon size="sm" />}
           label={t("action.logs")}
@@ -881,6 +915,7 @@ function ImageRow({
   image,
   busy,
   t,
+  locale,
   onDelete,
 }: RowCommon & { image: DockerImage; onDelete: () => void }) {
   const name = image.repoTags[0] ?? null;
@@ -895,7 +930,7 @@ function ImageRow({
       </td>
       <td className="px-4 py-3 font-mono text-theme-text-muted">{shortId(image.id)}</td>
       <td className="px-4 py-3 font-mono text-theme-text-secondary">{formatBytes(image.size)}</td>
-      <td className="px-4 py-3 text-theme-text-muted">{formatDate(image.created)}</td>
+      <td className="px-4 py-3 text-theme-text-muted">{formatDate(image.created, locale)}</td>
       <td className="px-4 py-3 text-right">
         <IconButton
           icon={<TrashIcon size="sm" />}
@@ -916,6 +951,7 @@ function VolumeRow({
   volume,
   busy,
   t,
+  locale,
   onDelete,
 }: RowCommon & { volume: DockerVolume; onDelete: () => void }) {
   return (
@@ -938,7 +974,7 @@ function VolumeRow({
       </div>
       <div className="flex items-center gap-2 shrink-0">
         <span className="text-[10px] text-theme-text-muted hidden lg:inline">
-          {formatDate(volume.createdAt)}
+          {formatDate(volume.createdAt, locale)}
         </span>
         <IconButton
           icon={<TrashIcon size="sm" />}

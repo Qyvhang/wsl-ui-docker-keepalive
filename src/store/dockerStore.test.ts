@@ -78,6 +78,23 @@ describe("dockerStore", () => {
     expect(state.error).toBeNull();
   });
 
+  it("records an unavailable engine when the status probe rejects", async () => {
+    const failure = { kind: "timeout" as const, message: "slow" };
+    service.engineStatus.mockRejectedValue(failure);
+    useDockerStore.setState({ distro: "Ubuntu" });
+
+    await useDockerStore.getState().refresh();
+
+    const state = useDockerStore.getState();
+    expect(state.error).toEqual(failure);
+    expect(state.engine).toEqual({
+      distro: "Ubuntu",
+      available: false,
+      serverVersion: null,
+      error: failure,
+    });
+  });
+
   it("selectDistro loads the engine and lists for the newly selected distro", async () => {
     useDockerStore.getState().selectDistro("Ubuntu");
 
