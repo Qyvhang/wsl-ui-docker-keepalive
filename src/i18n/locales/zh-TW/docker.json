@@ -11,7 +11,13 @@
   "engine": {
     "noDistro": "未選擇發行版",
     "checking": "正在偵測 Docker…",
-    "connected": "Docker {{version}}"
+    "connected": "Docker {{version}}",
+    "unavailable": "Docker 引擎無法使用。"
+  },
+  "health": {
+    "healthy": "健康",
+    "unhealthy": "異常",
+    "starting": "啟動中"
   },
   "errorKind": {
     "notInstalled": "未安裝 Docker",

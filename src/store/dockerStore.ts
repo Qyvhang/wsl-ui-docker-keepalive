@@ -2,6 +2,10 @@
  * Docker page state: one distro is active at a time; every refresh reloads the
  * engine status and the four resource lists together so the tabs never show
  * data from different points in time.
+ *
+ * Mutating actions take the target distro explicitly. This guarantees a
+ * confirmation dialog that was opened against distro A can never delete or
+ * prune resources in distro B after the selection changed.
  */
 
 import { create } from "zustand";
@@ -37,12 +41,12 @@ export interface DockerStore {
   refresh: () => Promise<void>;
   clearError: () => void;
 
-  containerAction: (id: string, action: ContainerActionName) => Promise<boolean>;
-  removeImage: (id: string) => Promise<boolean>;
-  pruneImages: () => Promise<boolean>;
-  removeVolume: (name: string) => Promise<boolean>;
-  pruneVolumes: () => Promise<boolean>;
-  removeNetwork: (id: string) => Promise<boolean>;
+  containerAction: (distro: string, id: string, action: ContainerActionName) => Promise<boolean>;
+  removeImage: (distro: string, id: string) => Promise<boolean>;
+  pruneImages: (distro: string) => Promise<boolean>;
+  removeVolume: (distro: string, name: string) => Promise<boolean>;
+  pruneVolumes: (distro: string) => Promise<boolean>;
+  removeNetwork: (distro: string, id: string) => Promise<boolean>;
 }
 
 /** Guards against out-of-order responses when the distro changes mid-load. */
@@ -60,16 +64,19 @@ function emptyResources() {
 export const useDockerStore = create<DockerStore>((set, get) => {
   const perform = async (
     key: string,
+    targetDistro: string,
     run: (distro: string) => Promise<void>,
   ): Promise<boolean> => {
-    const distro = get().distro;
-    if (!distro || get().pendingAction) return false;
+    // Refuse when the active distro changed since the action was prepared.
+    if (!targetDistro || get().distro !== targetDistro || get().pendingAction) {
+      return false;
+    }
 
     set({ pendingAction: key, error: null });
     try {
-      await run(distro);
+      await run(targetDistro);
     } catch (raw) {
-      if (get().distro === distro) {
+      if (get().distro === targetDistro) {
         set({ error: normalizeDockerError(raw), pendingAction: null });
       } else {
         set({ pendingAction: null });
@@ -77,7 +84,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
       return false;
     }
 
-    if (get().distro === distro) {
+    if (get().distro === targetDistro) {
       await get().refresh();
     }
     set({ pendingAction: null });
@@ -155,23 +162,32 @@ export const useDockerStore = create<DockerStore>((set, get) => {
       }
     },
 
-    containerAction: (id, action) =>
-      perform(`container:${action}:${id}`, (distro) =>
-        dockerService.containerAction(distro, id, action),
+    containerAction: (distro, id, action) =>
+      perform(`container:${action}:${id}`, distro, (target) =>
+        dockerService.containerAction(target, id, action),
       ),
 
-    removeImage: (id) =>
-      perform(`image:remove:${id}`, (distro) => dockerService.removeImage(distro, id)),
+    removeImage: (distro, id) =>
+      perform(`image:remove:${id}`, distro, (target) => dockerService.removeImage(target, id)),
 
-    pruneImages: () => perform("image:prune", (distro) => dockerService.pruneImages(distro).then(() => undefined)),
+    pruneImages: (distro) =>
+      perform("image:prune", distro, (target) =>
+        dockerService.pruneImages(target).then(() => undefined),
+      ),
 
-    removeVolume: (name) =>
-      perform(`volume:remove:${name}`, (distro) => dockerService.removeVolume(distro, name)),
+    removeVolume: (distro, name) =>
+      perform(`volume:remove:${name}`, distro, (target) =>
+        dockerService.removeVolume(target, name),
+      ),
 
-    pruneVolumes: () =>
-      perform("volume:prune", (distro) => dockerService.pruneVolumes(distro).then(() => undefined)),
+    pruneVolumes: (distro) =>
+      perform("volume:prune", distro, (target) =>
+        dockerService.pruneVolumes(target).then(() => undefined),
+      ),
 
-    removeNetwork: (id) =>
-      perform(`network:remove:${id}`, (distro) => dockerService.removeNetwork(distro, id)),
+    removeNetwork: (distro, id) =>
+      perform(`network:remove:${id}`, distro, (target) =>
+        dockerService.removeNetwork(target, id),
+      ),
   };
 });

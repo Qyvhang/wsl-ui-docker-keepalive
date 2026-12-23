@@ -47,11 +47,13 @@ interface DockerPageProps {
 }
 
 interface ConfirmState {
+  /** The distro this dialog was opened for. */
+  distro: string;
   title: string;
   message: string;
   confirmLabel: string;
   danger?: boolean;
-  onConfirm: () => void;
+  onConfirm: (distro: string) => void;
 }
 
 const TAB_IDS: DockerTab[] = ["containers", "images", "volumes", "networks"];
@@ -91,6 +93,13 @@ function coreStateKind(state: string): "running" | "paused" | "stopped" {
   if (state === "running") return "running";
   if (state === "paused") return "paused";
   return "stopped";
+}
+
+/** Docker health values (`healthy`, `unhealthy`, `starting`) in the UI language. */
+function translateHealth(t: TFunction, health: string): string {
+  const key = `health.${health}`;
+  const translated = t(key as string);
+  return translated === key ? health : translated;
 }
 
 /** Built-in Docker networks cannot be removed. */
@@ -144,6 +153,15 @@ export function DockerPage({ onBack }: DockerPageProps) {
     }
   }, [runningDistros, distro, selectDistro]);
 
+  // A dialog opened against the previous distro must not stay open after the
+  // selection changes; the resources it names belong to another engine.
+  useEffect(() => {
+    setConfirm(null);
+    setLogsTarget(null);
+    setLogsData(null);
+    setLogsError(null);
+  }, [distro]);
+
   const busy = loading || Boolean(pendingAction);
   const distroUnavailable = Boolean(distro) && engine !== null && !engine.available;
 
@@ -166,16 +184,14 @@ export function DockerPage({ onBack }: DockerPageProps) {
     };
   }, [distro, engine, t]);
 
-  // Load logs when the modal opens or the tail size changes.
+  // Load logs when the modal opens, the tail size changes, or the distro changes.
   useEffect(() => {
-    if (!logsTarget) return;
-    const currentDistro = useDockerStore.getState().distro;
-    if (!currentDistro) return;
+    if (!logsTarget || !distro) return;
     let cancelled = false;
     setLogsLoading(true);
     setLogsError(null);
     dockerService
-      .containerLogs(currentDistro, logsTarget.id, logsTail)
+      .containerLogs(distro, logsTarget.id, logsTail)
       .then((data) => {
         if (!cancelled) setLogsData(data);
       })
@@ -188,7 +204,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [logsTarget, logsTail]);
+  }, [distro, logsTarget, logsTail]);
 
   const openLogs = useCallback((container: DockerContainer) => {
     setLogsData(null);
@@ -198,31 +214,35 @@ export function DockerPage({ onBack }: DockerPageProps) {
 
   const closeLogs = useCallback(() => setLogsTarget(null), []);
 
-  const askConfirm = useCallback((state: ConfirmState) => setConfirm(state), []);
+  const askConfirm = useCallback((state: Omit<ConfirmState, "distro">) => {
+    const current = useDockerStore.getState().distro;
+    if (!current) return;
+    setConfirm({ ...state, distro: current });
+  }, []);
 
   const doContainerAction = useCallback(
-    async (container: DockerContainer, action: ContainerActionName) => {
-      await containerAction(container.id, action);
+    async (targetDistro: string, container: DockerContainer, action: ContainerActionName) => {
+      await containerAction(targetDistro, container.id, action);
     },
     [containerAction],
   );
 
   const confirmContainerAction = useCallback(
-    (container: DockerContainer, action: ContainerActionName) => {
+    (targetDistro: string, container: DockerContainer, action: ContainerActionName) => {
       if (action === "remove") {
         askConfirm({
           title: t("containers.deleteTitle"),
           message: t("containers.deleteMessage", { name: container.name }),
           confirmLabel: t("action.delete"),
           danger: true,
-          onConfirm: () => {
+          onConfirm: (dialogDistro) => {
             setConfirm(null);
-            void doContainerAction(container, "remove");
+            void doContainerAction(dialogDistro, container, "remove");
           },
         });
         return;
       }
-      void doContainerAction(container, action);
+      void doContainerAction(targetDistro, container, action);
     },
     [askConfirm, doContainerAction, t],
   );
@@ -282,9 +302,9 @@ export function DockerPage({ onBack }: DockerPageProps) {
                 title: t("images.pruneTitle"),
                 message: t("images.pruneMessage"),
                 confirmLabel: t("images.prune"),
-                onConfirm: () => {
+                onConfirm: (dialogDistro) => {
                   setConfirm(null);
-                  void pruneImages();
+                  void pruneImages(dialogDistro);
                 },
               })
             }
@@ -302,9 +322,9 @@ export function DockerPage({ onBack }: DockerPageProps) {
                 title: t("volumes.pruneTitle"),
                 message: t("volumes.pruneMessage"),
                 confirmLabel: t("volumes.prune"),
-                onConfirm: () => {
+                onConfirm: (dialogDistro) => {
                   setConfirm(null);
-                  void pruneVolumes();
+                  void pruneVolumes(dialogDistro);
                 },
               })
             }
@@ -331,7 +351,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
             key={container.id}
             container={container}
             busy={busy}
-            onAction={(action) => confirmContainerAction(container, action)}
+            onAction={(action) => confirmContainerAction(distro ?? "", container, action)}
             onLogs={() => openLogs(container)}
             t={t}
           />
@@ -375,9 +395,9 @@ export function DockerPage({ onBack }: DockerPageProps) {
                     }),
                     confirmLabel: t("action.delete"),
                     danger: true,
-                    onConfirm: () => {
+                    onConfirm: (dialogDistro) => {
                       setConfirm(null);
-                      void removeImage(image.id);
+                      void removeImage(dialogDistro, image.id);
                     },
                   })
                 }
@@ -411,9 +431,9 @@ export function DockerPage({ onBack }: DockerPageProps) {
                 message: t("volumes.deleteMessage", { name: volume.name }),
                 confirmLabel: t("action.delete"),
                 danger: true,
-                onConfirm: () => {
+                onConfirm: (dialogDistro) => {
                   setConfirm(null);
-                  void removeVolume(volume.name);
+                  void removeVolume(dialogDistro, volume.name);
                 },
               })
             }
@@ -445,9 +465,9 @@ export function DockerPage({ onBack }: DockerPageProps) {
                 message: t("networks.deleteMessage", { name: network.name }),
                 confirmLabel: t("action.delete"),
                 danger: true,
-                onConfirm: () => {
+                onConfirm: (dialogDistro) => {
                   setConfirm(null);
-                  void removeNetwork(network.id);
+                  void removeNetwork(dialogDistro, network.id);
                 },
               })
             }
@@ -564,19 +584,19 @@ export function DockerPage({ onBack }: DockerPageProps) {
         )}
 
         {/* Engine not available */}
-        {runningDistros.length > 0 && distroUnavailable && engine?.error && (
+        {runningDistros.length > 0 && distroUnavailable && (
           <div className="module-card p-8 max-w-2xl mx-auto mt-8" data-testid="docker-unavailable">
             <div className="flex items-start gap-3">
               <WarningIcon size="lg" className="text-theme-status-warning shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-theme-text-primary">
-                  {t(`errorKind.${engine.error.kind}`)}
+                  {t(`errorKind.${engine?.error?.kind ?? "commandFailed"}`)}
                 </h2>
                 <p className="mt-1 text-xs text-theme-text-secondary break-words">
-                  {engine.error.message}
+                  {engine?.error?.message ?? t("engine.unavailable")}
                 </p>
                 <div className="mt-3 rounded-md bg-theme-bg-primary border border-theme-border-primary px-3 py-2 font-mono text-[11px] text-theme-text-muted">
-                  {t(`hint.${engine.error.kind}`)}
+                  {t(`hint.${engine?.error?.kind ?? "commandFailed"}`)}
                 </div>
               </div>
             </div>
@@ -674,7 +694,15 @@ export function DockerPage({ onBack }: DockerPageProps) {
         message={confirm?.message ?? ""}
         confirmLabel={confirm?.confirmLabel ?? ""}
         danger={confirm?.danger}
-        onConfirm={() => confirm?.onConfirm()}
+        onConfirm={() => {
+          if (!confirm) return;
+          const target = confirm.distro;
+          setConfirm(null);
+          // The selection changed since the dialog opened: never apply the
+          // action to the newly active distro.
+          if (!target || useDockerStore.getState().distro !== target) return;
+          confirm.onConfirm(target);
+        }}
         onCancel={() => setConfirm(null)}
       />
     </div>
@@ -734,7 +762,9 @@ function ContainerCard({
             kind === "running" ? "badge-online" : kind === "paused" ? "badge-accent" : "badge-offline"
           } shrink-0`}
         >
-          {container.health ? `${stateLabel} · ${container.health}` : stateLabel}
+          {container.health
+            ? `${stateLabel} · ${translateHealth(t, container.health)}`
+            : stateLabel}
         </span>
       </div>
 

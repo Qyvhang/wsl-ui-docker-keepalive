@@ -11,7 +11,13 @@
   "engine": {
     "noDistro": "No distro selected",
     "checking": "Checking Docker…",
-    "connected": "Docker {{version}}"
+    "connected": "Docker {{version}}",
+    "unavailable": "Docker engine is unavailable."
+  },
+  "health": {
+    "healthy": "Healthy",
+    "unhealthy": "Unhealthy",
+    "starting": "Starting"
   },
   "errorKind": {
     "notInstalled": "Docker is not installed",
