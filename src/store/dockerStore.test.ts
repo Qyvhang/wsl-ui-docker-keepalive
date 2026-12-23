@@ -45,6 +45,8 @@ function resetStore() {
     errorOrigin: null,
     pendingAction: null,
     loadedAt: null,
+    pendingOwner: 0,
+    refreshInFlightToken: 0,
   });
 }
 
@@ -297,5 +299,74 @@ describe("dockerStore", () => {
     finish();
     await slow;
     expect(useDockerStore.getState().distro).toBe("Debian");
+  });
+
+  it("silent refresh never supersedes a refresh that is still running", async () => {
+    let resolveSnapshot!: (snapshot: DockerSnapshot) => void;
+    service.snapshot.mockImplementationOnce(
+      () =>
+        new Promise<DockerSnapshot>((resolve) => {
+          resolveSnapshot = resolve;
+        }),
+    );
+    useDockerStore.setState({ distro: "Ubuntu" });
+
+    const pending = useDockerStore.getState().refresh();
+    expect(useDockerStore.getState().refreshInFlightToken).not.toBe(0);
+
+    // Timer / focus / visibility refreshes all go through the silent path and
+    // must be skipped while the first refresh is still in flight.
+    await useDockerStore.getState().refresh({ silent: true });
+    expect(service.snapshot).toHaveBeenCalledTimes(1);
+
+    resolveSnapshot({
+      engine: ubuntuEngine,
+      containers: [],
+      images: [],
+      volumes: [],
+      networks: [],
+    });
+    await pending;
+    expect(useDockerStore.getState().engine?.available).toBe(true);
+    expect(useDockerStore.getState().refreshInFlightToken).toBe(0);
+
+    // Once idle, the next silent refresh runs normally.
+    await useDockerStore.getState().refresh({ silent: true });
+    expect(service.snapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("a finishing action only clears its own pending flag across distros", async () => {
+    let finishUbuntu!: () => void;
+    let finishDebian!: () => void;
+    service.containerAction
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishUbuntu = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishDebian = resolve;
+          }),
+      );
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+
+    // Same action key on both distros is the collision case.
+    const ubuntu = useDockerStore.getState().containerAction("Ubuntu", "abc", "stop");
+    expect(useDockerStore.getState().pendingAction).toBe("container:stop:abc");
+
+    useDockerStore.getState().selectDistro("Debian");
+    const debian = useDockerStore.getState().containerAction("Debian", "abc", "stop");
+
+    finishUbuntu();
+    await ubuntu;
+    // Ubuntu finishing must not unlock Debian's still-running action.
+    expect(useDockerStore.getState().pendingAction).toBe("container:stop:abc");
+
+    finishDebian();
+    await debian;
+    expect(useDockerStore.getState().pendingAction).toBeNull();
   });
 });

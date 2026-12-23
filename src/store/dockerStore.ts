@@ -39,12 +39,17 @@ export interface DockerStore {
   /** Key of the action currently running (e.g. `container:stop:<id>`). */
   pendingAction: string | null;
   loadedAt: number | null;
+  /** Internal owner id of the running action; guards against key collisions. */
+  pendingOwner: number;
+  /** Internal token of the refresh currently in flight (0 when idle). */
+  refreshInFlightToken: number;
 
   setTab: (tab: DockerTab) => void;
   selectDistro: (distro: string | null) => void;
   /**
    * Reload the snapshot. `silent` skips the `loading` flag so a periodic
-   * background refresh never disables the page's buttons or shows a spinner.
+   * background refresh never disables the page's buttons or shows a spinner,
+   * and it never supersedes a refresh that is already running.
    */
   refresh: (options?: { silent?: boolean }) => Promise<void>;
   clearError: () => void;
@@ -59,6 +64,8 @@ export interface DockerStore {
 
 /** Guards against out-of-order responses when the distro changes mid-load. */
 let loadToken = 0;
+/** Unique owner id per action run: a finishing action only clears its own flag. */
+let actionOwnerSeq = 0;
 
 function emptyResources() {
   return {
@@ -70,9 +77,11 @@ function emptyResources() {
 }
 
 export const useDockerStore = create<DockerStore>((set, get) => {
-  /** Clear `pendingAction` only when it still belongs to `key`. */
-  const settleAction = (key: string) =>
-    set((state) => (state.pendingAction === key ? { pendingAction: null } : {}));
+  /** Clear `pendingAction` only when the running action is still `owner`. */
+  const settleAction = (owner: number) =>
+    set((state) =>
+      state.pendingOwner === owner ? { pendingAction: null, pendingOwner: 0 } : {},
+    );
 
   const perform = async (
     key: string,
@@ -84,21 +93,22 @@ export const useDockerStore = create<DockerStore>((set, get) => {
       return false;
     }
 
-    set({ pendingAction: key, error: null, errorOrigin: null });
+    const owner = ++actionOwnerSeq;
+    set({ pendingAction: key, pendingOwner: owner, error: null, errorOrigin: null });
     try {
       await run(targetDistro);
     } catch (raw) {
       if (get().distro === targetDistro) {
         set({ error: normalizeDockerError(raw), errorOrigin: "action" });
       }
-      settleAction(key);
+      settleAction(owner);
       return false;
     }
 
     if (get().distro === targetDistro) {
       await get().refresh();
     }
-    settleAction(key);
+    settleAction(owner);
     return true;
   };
 
@@ -112,6 +122,8 @@ export const useDockerStore = create<DockerStore>((set, get) => {
     errorOrigin: null,
     pendingAction: null,
     loadedAt: null,
+    pendingOwner: 0,
+    refreshInFlightToken: 0,
 
     setTab: (tab) => set({ tab }),
     clearError: () => set({ error: null, errorOrigin: null }),
@@ -133,6 +145,10 @@ export const useDockerStore = create<DockerStore>((set, get) => {
         // An action bound to the previous distro can no longer apply to this
         // selection, so it must not block actions on the new one.
         pendingAction: null,
+        pendingOwner: 0,
+        // The in-flight refresh belonged to the previous distro; the new one
+        // starts its own immediately.
+        refreshInFlightToken: 0,
       });
     },
 
@@ -140,7 +156,13 @@ export const useDockerStore = create<DockerStore>((set, get) => {
       const distro = get().distro;
       if (!distro) return;
       const silent = options?.silent === true;
+      // A background refresh never supersedes one that is already running:
+      // bumping the token would discard the in-flight result, and if snapshots
+      // take longer than the timer interval no refresh would ever complete.
+      // This guard is shared by the timer, focus and visibility refreshes.
+      if (silent && get().refreshInFlightToken !== 0) return;
       const token = ++loadToken;
+      set({ refreshInFlightToken: token });
       if (!silent) {
         set({ loading: true, error: null, errorOrigin: null });
       }
@@ -187,6 +209,12 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           // itself fails instead of returning `available: false`.
           engine: state.engine ?? { distro, available: false, serverVersion: null, error },
         }));
+      } finally {
+        // Only the refresh that still owns the in-flight slot releases it; a
+        // superseded one leaves the newer token in place.
+        if (get().refreshInFlightToken === token) {
+          set({ refreshInFlightToken: 0 });
+        }
       }
     },
 
