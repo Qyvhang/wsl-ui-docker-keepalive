@@ -577,6 +577,19 @@ fn truncate_stream(value: String) -> String {
 /// this on its own polling cadence rather than on every list refresh.
 pub fn container_stats(distro: &str) -> Result<Vec<DockerContainerStats>, DockerError> {
     validate_distro(distro)?;
+
+    // `wsl -d <distro> --exec ...` starts a stopped distribution, so make sure
+    // polling never revives a distro the user stopped.
+    let running = crate::wsl::list_running_distribution_names().map_err(|error| {
+        DockerError::new(
+            DockerErrorKind::Wsl,
+            format!("failed to list running distributions: {}", error),
+        )
+    })?;
+    if !running.iter().any(|name| name.eq_ignore_ascii_case(distro)) {
+        return Ok(Vec::new());
+    }
+
     let stdout = run_docker(
         distro,
         &[
@@ -932,20 +945,16 @@ pub async fn open_docker_window(app: AppHandle, distro: String) -> Result<(), Do
     validate_distro(&distro)?;
 
     if let Some(window) = app.get_webview_window("docker") {
-        let already_showing = DOCKER_WINDOW_TARGET
-            .lock()
-            .map(|target| target.as_deref() == Some(distro.as_str()))
-            .unwrap_or(false);
         if let Ok(mut target) = DOCKER_WINDOW_TARGET.lock() {
             *target = Some(distro.clone());
         }
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
-        // Same distro: only bring the window to the front, do not reload it.
-        if !already_showing {
-            let _ = window.emit("docker-select-distro", &distro);
-        }
+        // Always emit: the window compares the target with the distro it is
+        // currently showing, so the same distro only raises the window while a
+        // different one (or one changed in-window) switches over.
+        let _ = window.emit("docker-select-distro", &distro);
         return Ok(());
     }
 

@@ -108,7 +108,6 @@ export function DockerPage() {
   const { t, i18n } = useTranslation("docker");
   const distributions = useDistroStore((s) => s.distributions);
   const distroListLoading = useDistroStore((s) => s.isLoading);
-  const fetchDistros = useDistroStore((s) => s.fetchDistros);
   const notifications = useNotificationStore((s) => s.notifications);
   const removeNotification = useNotificationStore((s) => s.removeNotification);
 
@@ -149,14 +148,9 @@ export function DockerPage() {
   const [logsError, setLogsError] = useState<DockerError | null>(null);
   const [statsByContainer, setStatsByContainer] = useState<Record<string, DockerContainerStats>>({});
 
-  // Refresh the WSL distro list when the page opens so distros started outside
-  // the app show up here.
-  useEffect(() => {
-    void fetchDistros(true);
-  }, [fetchDistros]);
-
   // Keep the selected distro valid as WSL distros start/stop. The card opens
-  // this page after selecting its distro, so no extra refresh is needed here.
+  // this page after selecting its distro, and DockerWindow polls the distro
+  // list, so no extra refresh is needed here.
   useEffect(() => {
     if (runningDistros.length === 0) {
       if (!distroListLoading && distro) selectDistro(null);
@@ -180,30 +174,35 @@ export function DockerPage() {
 
   // Live CPU / memory samples for running containers (`docker stats` needs a
   // second of its own, so it is polled separately from the resource lists).
+  const distroRunning = distro !== null && runningDistros.includes(distro);
   useEffect(() => {
-    if (!distro || !engine?.available || tab !== "containers") return;
+    if (!distro || !distroRunning || !engine?.available || tab !== "containers") return;
     let cancelled = false;
+    let timer: number | undefined;
 
     const load = async () => {
-      if (document.hidden) return;
-      try {
-        const samples = await dockerService.containerStats(distro);
-        if (cancelled) return;
-        const next: Record<string, DockerContainerStats> = {};
-        for (const sample of samples) next[sample.id] = sample;
-        setStatsByContainer(next);
-      } catch {
-        // Stats are supplementary; keep showing the last successful sample.
+      if (!document.hidden) {
+        try {
+          const samples = await dockerService.containerStats(distro);
+          if (cancelled) return;
+          const next: Record<string, DockerContainerStats> = {};
+          for (const sample of samples) next[sample.id] = sample;
+          setStatsByContainer(next);
+        } catch {
+          // Stats are supplementary; keep showing the last successful sample.
+        }
       }
+      // Schedule the next sample only after this one finished, so a slow
+      // `wsl docker stats` never overlaps with the next poll.
+      if (!cancelled) timer = window.setTimeout(() => void load(), 4000);
     };
 
     void load();
-    const timer = window.setInterval(() => void load(), 4000);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [distro, engine?.available, tab, loadedAt]);
+  }, [distro, distroRunning, engine?.available, tab, loadedAt]);
 
   const busy = loading || Boolean(pendingAction);
   const distroUnavailable = Boolean(distro) && engine !== null && !engine.available;

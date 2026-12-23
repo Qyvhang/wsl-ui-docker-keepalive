@@ -10,10 +10,25 @@ import { DockerPage } from "./components/DockerPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useLocaleSync } from "./hooks/useLocaleSync";
 import { dockerService } from "./services/dockerService";
+import { useDistroStore } from "./store/distroStore";
 import { useDockerStore } from "./store/dockerStore";
 
 export function DockerWindow() {
   useLocaleSync({ ensureSettings: true });
+  const fetchDistros = useDistroStore((s) => s.fetchDistros);
+
+  // This window does not render App, so keep its distro list fresh itself:
+  // poll quietly and refresh immediately when WSL state changes.
+  useEffect(() => {
+    const refresh = () => void fetchDistros(true);
+    refresh();
+    const timer = window.setInterval(refresh, 5000);
+    const unlisten = listen("distro-state-changed", refresh);
+    return () => {
+      window.clearInterval(timer);
+      void unlisten.then((fn) => fn());
+    };
+  }, [fetchDistros]);
 
   useEffect(() => {
     let disposed = false;

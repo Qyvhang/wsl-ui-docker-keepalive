@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
-import { applyLanguage, type SupportedLanguage } from "../i18n";
+import { applyLanguage, resolveLanguage, type SupportedLanguage } from "../i18n";
 import { useSettingsStore } from "../store/settingsStore";
 import { debug } from "../utils/logger";
 
@@ -29,7 +29,25 @@ export function useLocaleSync(options?: LocaleSyncOptions): void {
   const hasLoaded = useSettingsStore((s) => s.hasLoaded);
   const locale = useSettingsStore((s) => s.settings.locale);
   const applied = useRef<string | null>(null);
+  const chain = useRef<Promise<void>>(Promise.resolve());
   const ensureSettings = options?.ensureSettings ?? false;
+
+  // Serialise every language application and remember the requested language
+  // immediately, so a quick A -> B -> A sequence cannot leave the window on B.
+  const queueApply = (target: string | null | undefined, onApplied?: (language: string) => void) => {
+    if (!target || target === applied.current) return false;
+    applied.current = target;
+    chain.current = chain.current
+      .then(async () => {
+        const actual = await applyLanguage(target);
+        onApplied?.(actual);
+      })
+      .catch(() => {
+        // Allow a later request for the same language to retry.
+        if (applied.current === target) applied.current = null;
+      });
+    return true;
+  };
 
   useEffect(() => {
     if (!ensureSettings) return;
@@ -42,43 +60,28 @@ export function useLocaleSync(options?: LocaleSyncOptions): void {
   // Apply the language cached by another window immediately, so the first
   // frame does not flash the browser default language.
   useEffect(() => {
-    const cached = localStorage.getItem("wsl-ui-language");
-    if (!cached) return;
-    let cancelled = false;
-    void applyLanguage(cached).then((target) => {
-      if (!cancelled) applied.current = target;
-    });
-    return () => {
-      cancelled = true;
-    };
+    queueApply(localStorage.getItem("wsl-ui-language"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Apply the persisted locale setting and broadcast it to other windows.
   useEffect(() => {
     if (!hasLoaded) return;
-    let cancelled = false;
-    void applyLanguage(locale).then((target) => {
-      if (cancelled) return;
-      applied.current = target;
+    const target =
+      locale && locale !== "auto" ? resolveLanguage(locale) : resolveLanguage(navigator.language);
+    if (queueApply(target, (language) => broadcastLanguage(language as SupportedLanguage))) {
       debug(`[locale] applied ${target} (setting=${locale ?? "auto"})`);
-      broadcastLanguage(target);
-    });
-    return () => {
-      cancelled = true;
-    };
+    }
   }, [hasLoaded, locale]);
 
   // Follow language changes made in another window.
   useEffect(() => {
     const unlisten = listen<string>("language-changed", (event) => {
-      const target = event.payload;
-      if (!target || target === applied.current) return;
-      void applyLanguage(target).then((appliedTarget) => {
-        applied.current = appliedTarget;
-      });
+      queueApply(event.payload);
     });
     return () => {
       void unlisten.then((fn) => fn());
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }
