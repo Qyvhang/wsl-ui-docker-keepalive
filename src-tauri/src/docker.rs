@@ -219,7 +219,18 @@ fn classify_failure(distro: &str, stderr: &str, stdout: &str) -> DockerError {
         stderr.trim().to_string()
     };
 
-    // Daemon/socket problems first: messages like "network foo not found" or
+    // Permission first: "dial unix /var/run/docker.sock: connect: permission
+    // denied" must not be reported as a stopped daemon.
+    if combined.contains("permission denied") || combined.contains("got permission denied") {
+        return DockerError::new(
+            DockerErrorKind::PermissionDenied,
+            format!(
+                "permission denied for the Docker socket in '{}' (is the user in the docker group?)",
+                distro
+            ),
+        );
+    }
+    // Daemon/socket problems next: messages like "network foo not found" or
     // "No such image" must not be misreported as a missing Docker CLI.
     if combined.contains("cannot connect to the docker daemon")
         || combined.contains("is the docker daemon running")
@@ -229,15 +240,6 @@ fn classify_failure(distro: &str, stderr: &str, stdout: &str) -> DockerError {
         return DockerError::new(
             DockerErrorKind::DaemonUnavailable,
             format!("Docker daemon is not running in '{}'", distro),
-        );
-    }
-    if combined.contains("permission denied") || combined.contains("got permission denied") {
-        return DockerError::new(
-            DockerErrorKind::PermissionDenied,
-            format!(
-                "permission denied for the Docker socket in '{}' (is the user in the docker group?)",
-                distro
-            ),
         );
     }
     // Only signals that the executable itself is missing mean "not installed".
@@ -533,19 +535,19 @@ pub fn container_logs(
     })
 }
 
-/// Keep the first `MAX_LOG_BYTES` bytes on a char boundary and say when the
-/// stream was cut off.
-fn truncate_stream(mut value: String) -> String {
+/// Keep the newest `MAX_LOG_BYTES` bytes. Docker logs are chronological, so the
+/// end holds the most recent (and usually most relevant) messages.
+fn truncate_stream(value: String) -> String {
     if value.len() <= MAX_LOG_BYTES {
         return value;
     }
-    let mut end = MAX_LOG_BYTES;
-    while !value.is_char_boundary(end) {
-        end -= 1;
+    let mut start = value.len() - MAX_LOG_BYTES;
+    while !value.is_char_boundary(start) {
+        start += 1;
     }
-    value.truncate(end);
-    value.push_str("\n… (truncated)\n");
-    value
+    let mut result = String::from("… (earlier output truncated) …\n");
+    result.push_str(&value[start..]);
+    result
 }
 
 // ==================== Images ====================
@@ -936,11 +938,13 @@ mod tests {
         let short = String::from("ok");
         assert_eq!(truncate_stream(short), "ok");
 
-        let long = "a".repeat(MAX_LOG_BYTES + 5);
+        let mut long = String::from("OLDEST\n");
+        long.push_str(&"a".repeat(MAX_LOG_BYTES));
+        long.push_str("\nNEWEST");
         let truncated = truncate_stream(long);
-        assert!(truncated.starts_with(&"a".repeat(16)));
-        assert!(truncated.ends_with("… (truncated)\n"));
-        assert!(truncated.len() <= MAX_LOG_BYTES + 32);
+        assert!(truncated.starts_with("… (earlier output truncated) …\n"));
+        assert!(truncated.ends_with("\nNEWEST"));
+        assert!(truncated.len() <= MAX_LOG_BYTES + 64);
     }
 
     #[test]
@@ -961,5 +965,12 @@ mod tests {
             "",
         );
         assert_eq!(socket.kind, DockerErrorKind::DaemonUnavailable);
+
+        let socket_denied = classify_failure(
+            "Ubuntu",
+            "dial unix /var/run/docker.sock: connect: permission denied",
+            "",
+        );
+        assert_eq!(socket_denied.kind, DockerErrorKind::PermissionDenied);
     }
 }
