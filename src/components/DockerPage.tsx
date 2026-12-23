@@ -56,6 +56,16 @@ interface ConfirmState {
 
 const TAB_IDS: DockerTab[] = ["containers", "images", "volumes", "networks"];
 
+/**
+ * Session id for stats streams (compared in Rust). Time-based so a window
+ * reload, which resets module state, still outranks earlier sessions.
+ */
+let lastStatsSession = 0;
+function nextStatsSession(): number {
+  lastStatsSession = Math.max(Date.now(), lastStatsSession + 1);
+  return lastStatsSession;
+}
+
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -156,6 +166,9 @@ export function DockerPage() {
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<DockerError | null>(null);
   const [statsByContainer, setStatsByContainer] = useState<Record<string, DockerContainerStats>>({});
+  const [windowVisible, setWindowVisible] = useState(
+    () => document.visibilityState === "visible",
+  );
 
   const distroRunning = distro !== null && runningDistros.includes(distro);
 
@@ -174,6 +187,54 @@ export function DockerPage() {
     void refresh();
   }, [distro, distroRunning, refresh]);
 
+  // Pause background work while the window is hidden (minimised / closed to
+  // tray): stats and periodic refreshes stop and resume when it is shown.
+  // Showing the window refreshes the distro list first, so a distro that was
+  // stopped while hidden is not poked with a (failing) snapshot request.
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      const visible = document.visibilityState === "visible";
+      setWindowVisible(visible);
+      if (!visible) return;
+      if (!useDockerStore.getState().distro) return;
+      void useDistroStore
+        .getState()
+        .fetchDistros(true)
+        .then(() => {
+          const latest = useDockerStore.getState();
+          const running = latest.distro
+            ? useDistroStore
+                .getState()
+                .distributions.some((d) => d.state === "Running" && d.name === latest.distro)
+            : false;
+          if (running) void latest.refresh({ silent: true });
+        })
+        .catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
+
+  // A silent periodic refresh keeps container state and counts accurate when
+  // containers change outside the app. It skips the `loading` flag, so buttons
+  // stay enabled and no spinner flickers. Regaining focus refreshes at once;
+  // becoming visible is handled by the visibility effect above, which refreshes
+  // the distro list first. Only scheduled while the selected distro is
+  // running — a refresh against a stopped distro would either start it or
+  // surface a pointless "not running" error.
+  useEffect(() => {
+    if (!distro || !distroRunning || !windowVisible) return;
+    const refreshSilently = () => {
+      void useDockerStore.getState().refresh({ silent: true });
+    };
+    const timer = window.setInterval(refreshSilently, 10000);
+    window.addEventListener("focus", refreshSilently);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshSilently);
+    };
+  }, [distro, distroRunning, windowVisible]);
+
   // A dialog opened against the previous distro must not stay open after the
   // selection changes; the resources it names belong to another engine.
   useEffect(() => {
@@ -187,17 +248,27 @@ export function DockerPage() {
 
   // Live CPU / memory samples come from one long-lived `docker stats` stream
   // per distro: Docker pushes about one sample per second, so nothing is
-  // polled. The stream stops when the tab changes, nothing is running, the
-  // distro changes, or the Docker window closes (Rust kills the process).
+  // polled. The stream stops when the tab changes, the window is hidden,
+  // nothing is running, the distro changes, or the Docker window closes
+  // (Rust kills the process).
   const hasRunningContainers = containers.some((container) => container.running);
   const statsDistro =
-    distro && distroRunning && engine?.available && tab === "containers" && hasRunningContainers
+    distro &&
+    distroRunning &&
+    windowVisible &&
+    engine?.available &&
+    tab === "containers" &&
+    hasRunningContainers
       ? distro
       : null;
 
   useEffect(() => {
     if (!statsDistro) return;
     let disposed = false;
+    // Session ids tie a stop to exactly the start it cancels: if the spawn of
+    // an earlier start finishes after its stop arrived, the Rust side discards
+    // it instead of letting it replace the current stream.
+    const session = nextStatsSession();
     const onStats = (sample: DockerContainerStats) => {
       if (disposed) return;
       setStatsByContainer((previous) => {
@@ -210,15 +281,37 @@ export function DockerPage() {
       });
     };
 
-    dockerService.startStats(statsDistro, onStats).catch((error) => {
+    dockerService.startStats(statsDistro, session, onStats).catch((error) => {
       // Stats are supplementary; keep showing the last successful sample.
-      console.error("[docker] stats stream failed", error);
+      if (!disposed) console.error("[docker] stats stream failed", error);
     });
     return () => {
       disposed = true;
-      void dockerService.stopStats(statsDistro).catch(() => undefined);
+      void dockerService.stopStats(statsDistro, session).catch(() => undefined);
     };
   }, [statsDistro]);
+
+  // Drop cached samples of containers that are no longer running, so a
+  // restarted container never flashes its pre-stop CPU/memory numbers and the
+  // map cannot grow unbounded.
+  useEffect(() => {
+    setStatsByContainer((previous) => {
+      const live = new Set<string>();
+      for (const container of containers) {
+        if (container.running) {
+          live.add(container.id);
+          live.add(container.name);
+        }
+      }
+      const keys = Object.keys(previous);
+      if (keys.every((key) => live.has(key))) return previous;
+      const next = Object.create(null) as Record<string, DockerContainerStats>;
+      for (const key of keys) {
+        if (live.has(key)) next[key] = previous[key];
+      }
+      return next;
+    });
+  }, [containers]);
 
   const busy = loading || Boolean(pendingAction);
   const distroUnavailable = distroRunning && engine !== null && !engine.available;

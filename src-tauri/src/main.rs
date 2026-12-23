@@ -612,7 +612,6 @@ fn main() {
             docker::docker_list_containers,
             docker::docker_container_action,
             docker::docker_container_logs,
-            docker::docker_container_stats,
             docker::docker_snapshot,
             docker::docker_stats_start,
             docker::docker_stats_stop,

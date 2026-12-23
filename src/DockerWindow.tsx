@@ -26,12 +26,17 @@ export function DockerWindow() {
     refresh();
     const timer = window.setInterval(refresh, 5000);
     window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    // `visibilitychange` fires on both hide and show; only the show direction
+    // needs an immediate list refresh.
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     const unlisten = listen("distro-state-changed", refresh);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       void unlisten.then((fn) => fn());
     };
   }, [fetchDistros]);

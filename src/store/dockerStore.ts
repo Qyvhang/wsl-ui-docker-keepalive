@@ -34,13 +34,19 @@ export interface DockerStore {
   networks: DockerNetwork[];
   loading: boolean;
   error: DockerError | null;
+  /** Where the current error came from; silent refreshes only clear refresh errors. */
+  errorOrigin: "refresh" | "action" | null;
   /** Key of the action currently running (e.g. `container:stop:<id>`). */
   pendingAction: string | null;
   loadedAt: number | null;
 
   setTab: (tab: DockerTab) => void;
   selectDistro: (distro: string | null) => void;
-  refresh: () => Promise<void>;
+  /**
+   * Reload the snapshot. `silent` skips the `loading` flag so a periodic
+   * background refresh never disables the page's buttons or shows a spinner.
+   */
+  refresh: (options?: { silent?: boolean }) => Promise<void>;
   clearError: () => void;
 
   containerAction: (distro: string, id: string, action: ContainerActionName) => Promise<boolean>;
@@ -64,6 +70,10 @@ function emptyResources() {
 }
 
 export const useDockerStore = create<DockerStore>((set, get) => {
+  /** Clear `pendingAction` only when it still belongs to `key`. */
+  const settleAction = (key: string) =>
+    set((state) => (state.pendingAction === key ? { pendingAction: null } : {}));
+
   const perform = async (
     key: string,
     targetDistro: string,
@@ -74,22 +84,21 @@ export const useDockerStore = create<DockerStore>((set, get) => {
       return false;
     }
 
-    set({ pendingAction: key, error: null });
+    set({ pendingAction: key, error: null, errorOrigin: null });
     try {
       await run(targetDistro);
     } catch (raw) {
       if (get().distro === targetDistro) {
-        set({ error: normalizeDockerError(raw), pendingAction: null });
-      } else {
-        set({ pendingAction: null });
+        set({ error: normalizeDockerError(raw), errorOrigin: "action" });
       }
+      settleAction(key);
       return false;
     }
 
     if (get().distro === targetDistro) {
       await get().refresh();
     }
-    set({ pendingAction: null });
+    settleAction(key);
     return true;
   };
 
@@ -100,45 +109,62 @@ export const useDockerStore = create<DockerStore>((set, get) => {
     ...emptyResources(),
     loading: false,
     error: null,
+    errorOrigin: null,
     pendingAction: null,
     loadedAt: null,
 
     setTab: (tab) => set({ tab }),
-    clearError: () => set({ error: null }),
+    clearError: () => set({ error: null, errorOrigin: null }),
 
     selectDistro: (distro) => {
+      // Selecting the distro that is already active must not wipe its state:
+      // the Docker window re-applies its initial target and a same-distro
+      // reset would cancel the in-flight refresh without starting a new one.
+      if (get().distro === distro) return;
       loadToken += 1;
       set({
         distro,
         engine: null,
         ...emptyResources(),
         error: null,
+        errorOrigin: null,
         loadedAt: null,
         loading: false,
+        // An action bound to the previous distro can no longer apply to this
+        // selection, so it must not block actions on the new one.
+        pendingAction: null,
       });
     },
 
-    refresh: async () => {
+    refresh: async (options) => {
       const distro = get().distro;
       if (!distro) return;
+      const silent = options?.silent === true;
       const token = ++loadToken;
-      set({ loading: true, error: null });
+      if (!silent) {
+        set({ loading: true, error: null, errorOrigin: null });
+      }
 
       try {
         const snapshot = await dockerService.snapshot(distro);
         if (token !== loadToken) return;
 
         if (!snapshot.engine.available) {
-          set({
+          set((state) => ({
             engine: snapshot.engine,
             ...emptyResources(),
             loading: false,
             loadedAt: Date.now(),
-          });
+            // A silent success clears only stale refresh errors, never an
+            // action error the user has not seen yet.
+            ...(silent && state.errorOrigin === "refresh"
+              ? { error: null, errorOrigin: null }
+              : {}),
+          }));
           return;
         }
 
-        set({
+        set((state) => ({
           engine: snapshot.engine,
           containers: snapshot.containers,
           images: snapshot.images,
@@ -146,13 +172,17 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           networks: snapshot.networks,
           loading: false,
           loadedAt: Date.now(),
-        });
+          ...(silent && state.errorOrigin === "refresh"
+            ? { error: null, errorOrigin: null }
+            : {}),
+        }));
       } catch (raw) {
         if (token !== loadToken) return;
         const error = normalizeDockerError(raw);
         set((state) => ({
           loading: false,
           error,
+          errorOrigin: "refresh",
           // Keep the unavailable panel meaningful even when the snapshot call
           // itself fails instead of returning `available: false`.
           engine: state.engine ?? { distro, available: false, serverVersion: null, error },

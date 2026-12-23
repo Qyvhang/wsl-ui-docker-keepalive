@@ -12,7 +12,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -387,13 +386,14 @@ fn string_array(value: &Value, pointer: &str) -> Vec<String> {
 /// `wsl -d <distro> --exec ...` starts a stopped distribution, so every Docker
 /// command verifies the distribution is running first. The running list is
 /// cached briefly so parallel commands of one refresh share a single
-/// `wsl -l --running`.
+/// `wsl -l --running`. The TTL is deliberately short: within it, a distro that
+/// was stopped externally can still pass the check and be started again.
 fn ensure_distro_running(distro: &str) -> Result<(), DockerError> {
     use std::time::{Duration, Instant};
 
     static CACHE: LazyLock<Mutex<Option<(Instant, Vec<String>)>>> =
         LazyLock::new(|| Mutex::new(None));
-    const TTL: Duration = Duration::from_millis(1500);
+    const TTL: Duration = Duration::from_millis(500);
 
     let now = Instant::now();
     let cached = CACHE.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -624,27 +624,6 @@ fn truncate_stream(value: String) -> String {
     result
 }
 
-/// Current CPU and memory usage of every running container in the distribution.
-///
-/// `docker stats --no-stream` takes about a second (it samples twice), so call
-/// this on its own polling cadence rather than on every list refresh.
-pub fn container_stats(distro: &str) -> Result<Vec<DockerContainerStats>, DockerError> {
-    validate_distro(distro)?;
-    ensure_distro_running(distro)?;
-
-    let stdout = run_docker(
-        distro,
-        &[
-            "stats",
-            "--no-stream",
-            "--no-trunc",
-            "--format",
-            "{{json .}}",
-        ],
-    )?;
-    Ok(stdout.lines().filter_map(parse_stats_line).collect())
-}
-
 /// `docker stats` emits terminal control sequences (cursor home / line clear)
 /// even when its stdout is a pipe; strip them before parsing JSON lines.
 fn strip_ansi_sequences(input: &str) -> String {
@@ -665,11 +644,15 @@ fn strip_ansi_sequences(input: &str) -> String {
                     }
                 }
             }
-            // OSC sequence terminated by BEL
+            // OSC sequence terminated by BEL or ST (ESC \)
             Some(']') => {
                 chars.next();
-                for next in chars.by_ref() {
+                while let Some(next) = chars.next() {
                     if next == '\u{07}' {
+                        break;
+                    }
+                    if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                        chars.next();
                         break;
                     }
                 }
@@ -899,7 +882,11 @@ pub struct DockerSnapshot {
 }
 
 /// Fixed shell script (no user input): run each Docker query once and emit
-/// sections framed by `@@NAME:status` lines.
+/// sections framed by `@@NAME:status` lines. A section is only marked `ok`
+/// when the command actually succeeded — failures carry the CLI message so
+/// the snapshot reports them instead of pretending the list is empty.
+/// Inspect is only retried (for its error text) when it produced no output,
+/// so the common path stays at one process per resource type.
 const SNAPSHOT_SCRIPT: &str = r#"
 info=$(docker info --format '{{json .}}' 2>&1)
 if [ $? -ne 0 ]; then
@@ -908,41 +895,24 @@ if [ $? -ne 0 ]; then
 fi
 printf '@@ENGINE:ok\n%s\n' "$info"
 
-ids=$(docker ps -aq --no-trunc 2>/dev/null)
-printf '@@CONTAINERS:ok\n'
-if [ -n "$ids" ]; then
-  out=$(docker inspect --type container $ids 2>/dev/null)
-  if [ -n "$out" ]; then printf '%s\n' "$out"; else printf '[]\n'; fi
-else
-  printf '[]\n'
-fi
+dump() {
+  name=$1; type=$2; shift 2
+  ids=$("$@" 2>&1)
+  if [ $? -ne 0 ]; then printf '@@%s:err\n%s\n' "$name" "$ids"; exit 0; fi
+  if [ -z "$ids" ]; then printf '@@%s:ok\n[]\n' "$name"; return 0; fi
+  out=$(docker inspect --type "$type" $ids 2>/dev/null)
+  if [ -n "$out" ]; then
+    printf '@@%s:ok\n%s\n' "$name" "$out"
+  else
+    err=$(docker inspect --type "$type" $ids 2>&1 >/dev/null)
+    printf '@@%s:err\n%s\n' "$name" "$err"
+  fi
+}
 
-ids=$(docker images -aq --no-trunc 2>/dev/null)
-printf '@@IMAGES:ok\n'
-if [ -n "$ids" ]; then
-  out=$(docker image inspect $ids 2>/dev/null)
-  if [ -n "$out" ]; then printf '%s\n' "$out"; else printf '[]\n'; fi
-else
-  printf '[]\n'
-fi
-
-ids=$(docker volume ls -q 2>/dev/null)
-printf '@@VOLUMES:ok\n'
-if [ -n "$ids" ]; then
-  out=$(docker volume inspect $ids 2>/dev/null)
-  if [ -n "$out" ]; then printf '%s\n' "$out"; else printf '[]\n'; fi
-else
-  printf '[]\n'
-fi
-
-ids=$(docker network ls -q --no-trunc 2>/dev/null)
-printf '@@NETWORKS:ok\n'
-if [ -n "$ids" ]; then
-  out=$(docker network inspect $ids 2>/dev/null)
-  if [ -n "$out" ]; then printf '%s\n' "$out"; else printf '[]\n'; fi
-else
-  printf '[]\n'
-fi
+dump CONTAINERS container docker ps -aq --no-trunc
+dump IMAGES image docker images -aq --no-trunc
+dump VOLUMES volume docker volume ls -q
+dump NETWORKS network docker network ls -q --no-trunc
 "#;
 
 fn parse_snapshot_sections(stdout: &str) -> Vec<(String, String, String)> {
@@ -966,20 +936,59 @@ fn parse_snapshot_sections(stdout: &str) -> Vec<(String, String, String)> {
     sections
 }
 
-fn snapshot_values(sections: &[(String, String, String)], name: &str, what: &str) -> Vec<Value> {
+fn snapshot_section<'a>(
+    sections: &'a [(String, String, String)],
+    name: &str,
+) -> Option<&'a (String, String, String)> {
     sections
         .iter()
         .find(|(section_name, _, _)| section_name == name)
-        .and_then(|(_, _, body)| parse_inspect_array(body, what).ok())
-        .unwrap_or_default()
 }
 
-fn parse_snapshot(distro: &str, stdout: &str) -> DockerSnapshot {
+fn snapshot_values(
+    distro: &str,
+    sections: &[(String, String, String)],
+    name: &str,
+    what: &str,
+) -> Result<Vec<Value>, DockerError> {
+    let Some((_, status, body)) = snapshot_section(sections, name) else {
+        return Err(DockerError::new(
+            DockerErrorKind::CommandFailed,
+            format!(
+                "no {} section in the Docker snapshot from '{}'",
+                name.to_lowercase(),
+                distro
+            ),
+        ));
+    };
+    if status != "ok" {
+        return Err(classify_failure(distro, body, ""));
+    }
+    parse_inspect_array(body, what)
+}
+
+/// `docker images -aq` (and similar list commands) repeat an ID per tag, so
+/// the inspect output can contain the same object several times; keep the
+/// first copy.
+fn dedupe_values(values: Vec<Value>, pointer: &str) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut result = Vec::with_capacity(values.len());
+    for value in values {
+        match str_at(&value, pointer) {
+            Some(key) => {
+                if seen.insert(key) {
+                    result.push(value);
+                }
+            }
+            None => result.push(value),
+        }
+    }
+    result
+}
+
+fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerError> {
     let sections = parse_snapshot_sections(stdout);
-    let engine = match sections
-        .iter()
-        .find(|(section_name, _, _)| section_name == "ENGINE")
-    {
+    let engine = match snapshot_section(&sections, "ENGINE") {
         Some((_, status, body)) if status == "ok" => {
             let value: Value = serde_json::from_str(body.trim()).unwrap_or(Value::Null);
             DockerEngine {
@@ -1007,34 +1016,46 @@ fn parse_snapshot(distro: &str, stdout: &str) -> DockerSnapshot {
     };
 
     if !engine.available {
-        return DockerSnapshot {
+        return Ok(DockerSnapshot {
             engine,
             containers: Vec::new(),
             images: Vec::new(),
             volumes: Vec::new(),
             networks: Vec::new(),
-        };
+        });
     }
 
-    DockerSnapshot {
-        containers: snapshot_values(&sections, "CONTAINERS", "container")
-            .into_iter()
-            .map(parse_container)
-            .collect(),
-        images: snapshot_values(&sections, "IMAGES", "image")
-            .into_iter()
-            .map(parse_image)
-            .collect(),
-        volumes: snapshot_values(&sections, "VOLUMES", "volume")
-            .into_iter()
-            .map(parse_volume)
-            .collect(),
-        networks: snapshot_values(&sections, "NETWORKS", "network")
-            .into_iter()
-            .map(parse_network)
-            .collect(),
+    Ok(DockerSnapshot {
+        containers: dedupe_values(
+            snapshot_values(distro, &sections, "CONTAINERS", "container")?,
+            "/Id",
+        )
+        .into_iter()
+        .map(parse_container)
+        .collect(),
+        images: dedupe_values(
+            snapshot_values(distro, &sections, "IMAGES", "image")?,
+            "/Id",
+        )
+        .into_iter()
+        .map(parse_image)
+        .collect(),
+        volumes: dedupe_values(
+            snapshot_values(distro, &sections, "VOLUMES", "volume")?,
+            "/Name",
+        )
+        .into_iter()
+        .map(parse_volume)
+        .collect(),
+        networks: dedupe_values(
+            snapshot_values(distro, &sections, "NETWORKS", "network")?,
+            "/Id",
+        )
+        .into_iter()
+        .map(parse_network)
+        .collect(),
         engine,
-    }
+    })
 }
 
 fn load_snapshot(distro: &str) -> Result<DockerSnapshot, DockerError> {
@@ -1069,7 +1090,7 @@ fn load_snapshot(distro: &str) -> Result<DockerSnapshot, DockerError> {
         });
     }
 
-    Ok(parse_snapshot(distro, &output.stdout))
+    parse_snapshot(distro, &output.stdout)
 }
 
 // ==================== Live stats stream ====================
@@ -1078,38 +1099,65 @@ fn load_snapshot(distro: &str) -> Result<DockerSnapshot, DockerError> {
 /// about once per second, so there is no sampling CLI to restart and no
 /// second of startup latency per refresh.
 struct StatsStream {
-    generation: u64,
+    /// Frontend-provided session id of the start request that owns this
+    /// process; stop requests name the session they cancel.
+    session: u64,
     child: std::process::Child,
 }
 
-static STATS_STREAMS: LazyLock<Mutex<HashMap<String, StatsStream>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-static STATS_GENERATION: AtomicU64 = AtomicU64::new(0);
+#[derive(Default)]
+struct StatsHub {
+    streams: HashMap<String, StatsStream>,
+    /// Highest cancelled session id per distro: a start that registers with a
+    /// session at or below this was already stopped by its requester (the
+    /// stop arrived before the spawn finished) and must be discarded.
+    cancelled: HashMap<String, u64>,
+    /// Bumped by `stop_all_stats_streams` (Docker window / app exit); a start
+    /// that captured an older value belongs to a closed window and never
+    /// registers.
+    epoch: u64,
+}
 
-fn stop_stats_stream(distro: &str) {
+static STATS_HUB: LazyLock<Mutex<StatsHub>> = LazyLock::new(|| Mutex::new(StatsHub::default()));
+
+fn kill_child(mut child: std::process::Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Stop the stream owned by `session`. A stop for an older session leaves the
+/// newer stream alone; a stop that arrives while its start is still spawning
+/// records the session so the late start discards itself.
+fn stop_stats_stream(distro: &str, session: u64) {
     let stream = {
-        let mut streams = STATS_STREAMS
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        streams.remove(distro)
+        let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
+        let cancelled = hub.cancelled.entry(distro.to_string()).or_insert(0);
+        if session > *cancelled {
+            *cancelled = session;
+        }
+        let current = hub.streams.get(distro).map(|stream| stream.session);
+        if current == Some(session) {
+            hub.streams.remove(distro)
+        } else {
+            None
+        }
     };
-    if let Some(mut stream) = stream {
-        let _ = stream.child.kill();
-        let _ = stream.child.wait();
+    if let Some(stream) = stream {
+        kill_child(stream.child);
     }
 }
 
-/// Kill every stream (app exit or Docker window close).
+/// Kill every stream (app exit or Docker window close) and reject starts that
+/// were still spawning when the window went away.
 pub fn stop_all_stats_streams() {
     let streams = {
-        let mut guard = STATS_STREAMS
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        std::mem::take(&mut *guard)
+        let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
+        hub.epoch = hub.epoch.wrapping_add(1);
+        hub.cancelled.clear();
+        std::mem::take(&mut hub.streams)
     };
-    for (_, mut stream) in streams {
-        let _ = stream.child.kill();
-        let _ = stream.child.wait();
+    for (_, stream) in streams {
+        kill_child(stream.child);
     }
 }
 
@@ -1171,16 +1219,6 @@ pub async fn docker_container_logs(
     validate_distro(&distro)?;
     validate_ref(&id, "container")?;
     tokio::task::spawn_blocking(move || container_logs(&distro, &id, tail))
-        .await
-        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
-}
-
-#[tauri::command]
-pub async fn docker_container_stats(
-    distro: String,
-) -> Result<Vec<DockerContainerStats>, DockerError> {
-    validate_distro(&distro)?;
-    tokio::task::spawn_blocking(move || container_stats(&distro))
         .await
         .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
 }
@@ -1328,11 +1366,22 @@ pub async fn docker_snapshot(distro: String) -> Result<DockerSnapshot, DockerErr
 #[tauri::command]
 pub async fn docker_stats_start(
     distro: String,
+    session: u64,
     on_event: tauri::ipc::Channel<DockerContainerStats>,
 ) -> Result<(), DockerError> {
     tokio::task::spawn_blocking(move || -> Result<(), DockerError> {
         validate_distro(&distro)?;
         ensure_distro_running(&distro)?;
+        if session == 0 {
+            return Err(DockerError::new(
+                DockerErrorKind::InvalidArgument,
+                "stats session id must be positive",
+            ));
+        }
+
+        // Capture the window epoch before the slow spawn so a shutdown that
+        // happens while we spawn makes the registration below discard itself.
+        let epoch = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner()).epoch;
 
         let wsl_path = crate::settings::get_executable_paths().wsl;
         let mut command = crate::utils::wsl_command(&wsl_path);
@@ -1351,23 +1400,29 @@ pub async fn docker_stats_start(
                 format!("failed to start docker stats in '{}': {}", distro, error),
             )
         })?;
-        let stdout = child.stdout.take().ok_or_else(|| {
-            DockerError::new(
+        let Some(stdout) = child.stdout.take() else {
+            kill_child(child);
+            return Err(DockerError::new(
                 DockerErrorKind::Wsl,
                 format!("docker stats in '{}' has no output pipe", distro),
-            )
-        })?;
+            ));
+        };
 
-        let generation = STATS_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-        {
-            let mut streams = STATS_STREAMS
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if let Some(old) = streams.insert(distro.clone(), StatsStream { generation, child }) {
-                let mut old_child = old.child;
-                let _ = old_child.kill();
-                let _ = old_child.wait();
+        // Register only if this start still owns the window and its session
+        // was not already cancelled by a stop that raced the spawn.
+        let replaced = {
+            let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
+            let cancelled = hub.cancelled.get(&distro).copied().unwrap_or(0);
+            if hub.epoch != epoch || session <= cancelled {
+                drop(hub);
+                kill_child(child);
+                return Ok(());
             }
+            hub.streams
+                .insert(distro.clone(), StatsStream { session, child })
+        };
+        if let Some(old) = replaced {
+            kill_child(old.child);
         }
 
         let stream_distro = distro.clone();
@@ -1381,18 +1436,19 @@ pub async fn docker_stats_start(
                     break;
                 }
             }
+            // Take our own stream back (if still current) and reap it. The
+            // channel may have closed while the process is still alive, so
+            // kill it before waiting instead of blocking on an endless stream.
             let leftover = {
-                let mut streams = STATS_STREAMS
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
-                if streams.get(&stream_distro).map(|stream| stream.generation) == Some(generation) {
-                    streams.remove(&stream_distro)
+                let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
+                if hub.streams.get(&stream_distro).map(|s| s.session) == Some(session) {
+                    hub.streams.remove(&stream_distro)
                 } else {
                     None
                 }
             };
-            if let Some(mut stream) = leftover {
-                let _ = stream.child.wait();
+            if let Some(stream) = leftover {
+                kill_child(stream.child);
             }
         });
 
@@ -1403,8 +1459,8 @@ pub async fn docker_stats_start(
 }
 
 #[tauri::command]
-pub fn docker_stats_stop(distro: String) {
-    stop_stats_stream(&distro);
+pub fn docker_stats_stop(distro: String, session: u64) {
+    stop_stats_stream(&distro, session);
 }
 
 // ==================== Tests ====================
@@ -1666,7 +1722,7 @@ mod tests {
             "\"Scope\":\"local\",\"Internal\":false,\"Containers\":{}}]\n",
         );
 
-        let snapshot = parse_snapshot("Ubuntu", stdout);
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("snapshot should parse");
 
         assert!(snapshot.engine.available);
         assert_eq!(snapshot.engine.server_version.as_deref(), Some("29.10.2"));
@@ -1685,7 +1741,7 @@ mod tests {
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n",
         );
 
-        let snapshot = parse_snapshot("Ubuntu", stdout);
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("engine failure is a snapshot");
 
         assert!(!snapshot.engine.available);
         assert_eq!(
@@ -1696,5 +1752,71 @@ mod tests {
         assert!(snapshot.images.is_empty());
         assert!(snapshot.volumes.is_empty());
         assert!(snapshot.networks.is_empty());
+    }
+
+    #[test]
+    fn snapshot_reports_failed_resource_sections_instead_of_empty_lists() {
+        let stdout = concat!(
+            "@@ENGINE:ok\n{\"ServerVersion\":\"29.10.2\"}\n",
+            "@@CONTAINERS:err\n",
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n",
+        );
+
+        let error = parse_snapshot("Ubuntu", stdout).expect_err("section failure must surface");
+
+        assert_eq!(error.kind, DockerErrorKind::DaemonUnavailable);
+    }
+
+    #[test]
+    fn snapshot_rejects_malformed_inspect_output() {
+        let stdout = concat!(
+            "@@ENGINE:ok\n{\"ServerVersion\":\"29.10.2\"}\n",
+            "@@CONTAINERS:ok\nnot json\n",
+            "@@IMAGES:ok\n[]\n",
+            "@@VOLUMES:ok\n[]\n",
+            "@@NETWORKS:ok\n[]\n",
+        );
+
+        let error = parse_snapshot("Ubuntu", stdout).expect_err("bad JSON must not read as empty");
+
+        assert_eq!(error.kind, DockerErrorKind::Parse);
+    }
+
+    #[test]
+    fn snapshot_dedupes_repeated_ids_from_multi_tag_images() {
+        let image = concat!(
+            "[{\"Id\":\"sha256:img\",\"RepoTags\":[\"nginx:latest\",\"nginx:1\"],",
+            "\"RepoDigests\":[],\"Created\":\"2026-01-01T00:00:00Z\",\"Size\":123,",
+            "\"Architecture\":\"amd64\",\"Os\":\"linux\"},",
+            "{\"Id\":\"sha256:img\",\"RepoTags\":[\"nginx:latest\",\"nginx:1\"],",
+            "\"RepoDigests\":[],\"Created\":\"2026-01-01T00:00:00Z\",\"Size\":123,",
+            "\"Architecture\":\"amd64\",\"Os\":\"linux\"}]"
+        );
+        let stdout = format!(
+            "@@ENGINE:ok\n{{\"ServerVersion\":\"29.10.2\"}}\n\
+             @@CONTAINERS:ok\n[]\n\
+             @@IMAGES:ok\n{}\n\
+             @@VOLUMES:ok\n[]\n\
+             @@NETWORKS:ok\n[]\n",
+            image
+        );
+
+        let snapshot = parse_snapshot("Ubuntu", &stdout).expect("snapshot should parse");
+
+        assert_eq!(snapshot.images.len(), 1);
+        assert_eq!(snapshot.images[0].repo_tags.len(), 2);
+    }
+
+    #[test]
+    fn stats_parser_handles_osc_sequences_terminated_by_st() {
+        let line = concat!(
+            "\u{1b}]0;title\u{1b}\\{\"ID\":\"abc123\",\"Name\":\"web\",\"CPUPerc\":\"2.00%\",",
+            "\"MemUsage\":\"10MiB / 1GiB\",\"MemPerc\":\"0.98%\"}"
+        );
+
+        let stats = parse_stats_line(line).expect("stats line should parse");
+
+        assert_eq!(stats.id, "abc123");
+        assert!((stats.cpu_percent - 2.0).abs() < f64::EPSILON);
     }
 }

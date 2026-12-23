@@ -91,14 +91,23 @@ export const dockerService = {
   containerLogs: (distro: string, id: string, tail?: number) =>
     call<DockerLogs>("docker_container_logs", { distro, id, tail }),
 
-  /** Start the live stats stream; samples arrive through the channel. */
-  startStats: async (distro: string, onStats: (stats: DockerContainerStats) => void) => {
+  /**
+   * Start the live stats stream; samples arrive through the channel. `session`
+   * identifies this start so a stop that races the spawn only cancels the
+   * stream it belongs to (the Rust side compares session ids).
+   */
+  startStats: async (
+    distro: string,
+    session: number,
+    onStats: (stats: DockerContainerStats) => void,
+  ) => {
     const channel = new Channel<DockerContainerStats>();
     channel.onmessage = onStats;
-    await call<void>("docker_stats_start", { distro, onEvent: channel });
+    await call<void>("docker_stats_start", { distro, session, onEvent: channel });
   },
 
-  stopStats: (distro: string) => call<void>("docker_stats_stop", { distro }),
+  stopStats: (distro: string, session: number) =>
+    call<void>("docker_stats_stop", { distro, session }),
 
   removeImage: (distro: string, id: string, force = false) =>
     call<void>("docker_remove_image", { distro, id, force }),

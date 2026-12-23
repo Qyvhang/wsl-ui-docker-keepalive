@@ -42,6 +42,7 @@ function resetStore() {
     networks: [],
     loading: false,
     error: null,
+    errorOrigin: null,
     pendingAction: null,
     loadedAt: null,
   });
@@ -215,5 +216,86 @@ describe("dockerStore", () => {
     const state = useDockerStore.getState();
     expect(state.engine?.distro).toBe("Debian");
     expect(state.engine?.serverVersion).toBe("29.10.2");
+  });
+
+  it("ignores re-selecting the active distro so an in-flight load completes", async () => {
+    let resolveSnapshot!: (snapshot: DockerSnapshot) => void;
+    service.snapshot.mockImplementationOnce(
+      () =>
+        new Promise<DockerSnapshot>((resolve) => {
+          resolveSnapshot = resolve;
+        }),
+    );
+
+    const store = useDockerStore.getState();
+    store.selectDistro("Ubuntu");
+    const pending = store.refresh();
+    // The Docker window re-applies its initial target while the first load is
+    // still running; this must not cancel the load or clear the engine state.
+    store.selectDistro("Ubuntu");
+
+    resolveSnapshot({
+      engine: ubuntuEngine,
+      containers: [],
+      images: [],
+      volumes: [],
+      networks: [],
+    });
+    await pending;
+
+    expect(useDockerStore.getState().engine?.available).toBe(true);
+  });
+
+  it("silent refresh updates data without the loading flag or clearing action errors", async () => {
+    useDockerStore.setState({
+      distro: "Ubuntu",
+      error: { kind: "commandFailed", message: "boom" },
+      errorOrigin: "action",
+    });
+
+    await useDockerStore.getState().refresh({ silent: true });
+
+    const state = useDockerStore.getState();
+    expect(state.engine?.available).toBe(true);
+    expect(state.loading).toBe(false);
+    expect(state.error?.message).toBe("boom");
+  });
+
+  it("silent refresh clears a previous refresh error on success", async () => {
+    useDockerStore.setState({
+      distro: "Ubuntu",
+      error: { kind: "timeout", message: "slow" },
+      errorOrigin: "refresh",
+    });
+
+    await useDockerStore.getState().refresh({ silent: true });
+
+    expect(useDockerStore.getState().error).toBeNull();
+  });
+
+  it("switching distro releases a pending action bound to the old distro", async () => {
+    let finish!: () => void;
+    service.containerAction.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    service.removeNetwork.mockResolvedValue(undefined);
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+
+    const slow = useDockerStore.getState().containerAction("Ubuntu", "abc", "stop");
+    expect(useDockerStore.getState().pendingAction).toBe("container:stop:abc");
+
+    useDockerStore.getState().selectDistro("Debian");
+    expect(useDockerStore.getState().pendingAction).toBeNull();
+
+    // The new distro is not blocked by the action still winding down.
+    const ok = await useDockerStore.getState().removeNetwork("Debian", "net1");
+    expect(ok).toBe(true);
+
+    finish();
+    await slow;
+    expect(useDockerStore.getState().distro).toBe("Debian");
   });
 });
