@@ -147,4 +147,21 @@ i18n
     },
   });
 
+/**
+ * Apply a language setting ("auto" or a language code) in the current window:
+ * load the lazy bundle, switch i18next, persist the choice and set the text
+ * direction. Shared by the main window and secondary windows such as Docker.
+ */
+export async function applyLanguage(locale?: string): Promise<SupportedLanguage> {
+  const targetLang =
+    locale && locale !== "auto" ? resolveLanguage(locale) : resolveLanguage(navigator.language);
+  localStorage.setItem("wsl-ui-language", targetLang);
+  await loadLanguage(targetLang);
+  await i18n.changeLanguage(targetLang);
+  const langConfig = supportedLanguages.find((l) => l.code === targetLang);
+  document.documentElement.dir =
+    langConfig && "dir" in langConfig && langConfig.dir === "rtl" ? "rtl" : "ltr";
+  return targetLang;
+}
+
 export default i18n;

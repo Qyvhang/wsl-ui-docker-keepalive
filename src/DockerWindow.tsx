@@ -9,10 +9,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { DockerPage } from "./components/DockerPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { useLocaleSync } from "./hooks/useLocaleSync";
 import { dockerService } from "./services/dockerService";
 import { useDockerStore } from "./store/dockerStore";
 
 export function DockerWindow() {
+  useLocaleSync({ ensureSettings: true });
+
   useEffect(() => {
     let disposed = false;
 
