@@ -450,6 +450,11 @@ fn main() {
         .on_window_event(|window, event| {
             // Handle close based on user preference
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Only the main window follows the tray / close preference.
+                // Auxiliary windows (Docker) close normally.
+                if window.label() != "main" {
+                    return;
+                }
                 let app_settings = settings::get_settings();
                 match app_settings.close_action {
                     settings::CloseAction::Minimize => {

@@ -20,7 +20,10 @@ export function DockerWindow() {
   // This window does not render App, so keep its distro list fresh itself:
   // poll quietly and refresh immediately when WSL state changes.
   useEffect(() => {
-    const refresh = () => void fetchDistros(true);
+    const refresh = () => {
+      if (document.hidden) return;
+      void fetchDistros(true);
+    };
     refresh();
     const timer = window.setInterval(refresh, 5000);
     const unlisten = listen("distro-state-changed", refresh);
@@ -39,10 +42,8 @@ export function DockerWindow() {
       }
     };
 
-    void dockerService
-      .windowTarget()
-      .then(apply)
-      .catch(() => undefined);
+    // Subscribe before asking for the initial target so a click that lands
+    // while the webview is still loading cannot be missed.
     const unlisten = listen<string>("docker-select-distro", (event) => {
       const target = event.payload;
       if (!target) return;
@@ -50,6 +51,10 @@ export function DockerWindow() {
       if (useDockerStore.getState().distro === target) return;
       apply(target);
     });
+    void dockerService
+      .windowTarget()
+      .then(apply)
+      .catch(() => undefined);
 
     return () => {
       disposed = true;

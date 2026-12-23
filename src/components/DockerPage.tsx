@@ -5,7 +5,7 @@
  * labels, status dots and the same button/modal primitives.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useDistroStore } from "../store/distroStore";
@@ -121,7 +121,6 @@ export function DockerPage() {
   const loading = useDockerStore((s) => s.loading);
   const error = useDockerStore((s) => s.error);
   const pendingAction = useDockerStore((s) => s.pendingAction);
-  const loadedAt = useDockerStore((s) => s.loadedAt);
   const setTab = useDockerStore((s) => s.setTab);
   const selectDistro = useDockerStore((s) => s.selectDistro);
   const refresh = useDockerStore((s) => s.refresh);
@@ -151,15 +150,19 @@ export function DockerPage() {
   // Keep the selected distro valid as WSL distros start/stop. The card opens
   // this page after selecting its distro, and DockerWindow polls the distro
   // list, so no extra refresh is needed here.
+  const sawDistrosRef = useRef(false);
   useEffect(() => {
+    if (distributions.length > 0) sawDistrosRef.current = true;
     if (runningDistros.length === 0) {
-      if (!distroListLoading && distro) selectDistro(null);
+      // Only drop the remembered choice after the list actually produced
+      // distros; a first fetch still in flight must not clear the target.
+      if (!distroListLoading && sawDistrosRef.current && distro) selectDistro(null);
       return;
     }
     if (!distro || !runningDistros.includes(distro)) {
       selectDistro(runningDistros[0]);
     }
-  }, [distroListLoading, runningDistros, distro, selectDistro]);
+  }, [distributions.length, distroListLoading, runningDistros, distro, selectDistro]);
 
   // A dialog opened against the previous distro must not stay open after the
   // selection changes; the resources it names belong to another engine.
@@ -186,7 +189,11 @@ export function DockerPage() {
           const samples = await dockerService.containerStats(distro);
           if (cancelled) return;
           const next: Record<string, DockerContainerStats> = {};
-          for (const sample of samples) next[sample.id] = sample;
+          for (const sample of samples) {
+            next[sample.id] = sample;
+            // Older Docker versions can report the name instead of the ID.
+            if (sample.name) next[sample.name] = sample;
+          }
           setStatsByContainer(next);
         } catch {
           // Stats are supplementary; keep showing the last successful sample.
@@ -202,7 +209,7 @@ export function DockerPage() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [distro, distroRunning, engine?.available, tab, loadedAt]);
+  }, [distro, distroRunning, engine?.available, tab]);
 
   const busy = loading || Boolean(pendingAction);
   const distroUnavailable = Boolean(distro) && engine !== null && !engine.available;

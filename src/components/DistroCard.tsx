@@ -1,4 +1,4 @@
-import { useState, memo } from "react";
+import { useState, memo, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { Distribution } from "../types/distribution";
 import { formatBytes, INSTALL_SOURCE_COLORS } from "../types/distribution";
@@ -13,6 +13,9 @@ import { NoRdpDetectedDialog } from "./NoRdpDetectedDialog";
 import { QuickActionsMenu } from "./QuickActionsMenu";
 import { Button, IconButton } from "./ui/Button";
 import { PlayIcon, StopIcon, TrashIcon, SourceIcon, TerminalWindowIcon, MonitorIcon, HelpIcon, ContainerIcon } from "./icons";
+
+/** Orders Docker-button clicks across cards: only the newest one may open a window. */
+let latestDockerOpenRequest = 0;
 
 interface DistroCardProps {
   distro: Distribution;
@@ -34,6 +37,13 @@ function DistroCardComponent({ distro, index = 0 }: DistroCardProps) {
   const [showInfoDialog, setShowInfoDialog] = useState(false);
   const [showNoRdpDialog, setShowNoRdpDialog] = useState(false);
   const [dockerChecking, setDockerChecking] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
 
   const isRunning = distro.state === "Running";
   const isCompacting = compactingDistro === distro.name;
@@ -73,9 +83,12 @@ function DistroCardComponent({ distro, index = 0 }: DistroCardProps) {
       return;
     }
 
+    const requestId = ++latestDockerOpenRequest;
     setDockerChecking(true);
     try {
       const engine = await dockerService.engineStatus(distro.name);
+      // Drop stale results: a newer click elsewhere or leaving the page wins.
+      if (requestId !== latestDockerOpenRequest || !mountedRef.current) return;
       if (engine.available) {
         await dockerService.openWindow(distro.name);
         return;
@@ -89,6 +102,7 @@ function DistroCardComponent({ distro, index = 0 }: DistroCardProps) {
           .join(" · "),
       });
     } catch (raw) {
+      if (requestId !== latestDockerOpenRequest || !mountedRef.current) return;
       const error = normalizeDockerError(raw);
       addNotification({
         type: "error",
@@ -98,7 +112,7 @@ function DistroCardComponent({ distro, index = 0 }: DistroCardProps) {
           .join(" · "),
       });
     } finally {
-      setDockerChecking(false);
+      if (mountedRef.current) setDockerChecking(false);
     }
   };
 
