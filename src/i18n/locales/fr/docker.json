@@ -26,7 +26,8 @@
     "invalidArgument": "Argument invalide",
     "commandFailed": "La commande Docker a échoué",
     "parse": "Sortie Docker inattendue",
-    "wsl": "Erreur WSL"
+    "wsl": "Erreur WSL",
+    "distroNotRunning": "La distribution n'est pas en cours d'exécution"
   },
   "hint": {
     "notInstalled": "Installez Docker Engine dans la distribution, puis actualisez.",
@@ -36,7 +37,8 @@
     "invalidArgument": "La valeur de la requête a été rejetée avant d'atteindre Docker.",
     "commandFailed": "Docker a signalé une erreur ; consultez le message ci-dessus.",
     "parse": "Docker a renvoyé une sortie dans un format inattendu.",
-    "wsl": "Impossible d'exécuter une commande dans la distribution."
+    "wsl": "Impossible d'exécuter une commande dans la distribution.",
+    "distroNotRunning": "Démarrez {{distro}}, puis actualisez."
   },
   "tab": {
     "containers": "Conteneurs",

@@ -26,7 +26,8 @@
     "invalidArgument": "Ungültiges Argument",
     "commandFailed": "Docker-Befehl fehlgeschlagen",
     "parse": "Unerwartete Docker-Ausgabe",
-    "wsl": "WSL-Fehler"
+    "wsl": "WSL-Fehler",
+    "distroNotRunning": "Die Distribution läuft nicht"
   },
   "hint": {
     "notInstalled": "Installieren Sie Docker Engine in der Distribution und aktualisieren Sie dann.",
@@ -36,7 +37,8 @@
     "invalidArgument": "Der Anforderungswert wurde abgelehnt, bevor er Docker erreichte.",
     "commandFailed": "Docker hat einen Fehler gemeldet; siehe die Meldung oben.",
     "parse": "Docker hat Ausgaben in einem unerwarteten Format zurückgegeben.",
-    "wsl": "Ein Befehl konnte nicht in der Distribution ausgeführt werden."
+    "wsl": "Ein Befehl konnte nicht in der Distribution ausgeführt werden.",
+    "distroNotRunning": "{{distro}} starten und dann aktualisieren."
   },
   "tab": {
     "containers": "Container",

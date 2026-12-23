@@ -26,7 +26,8 @@
     "invalidArgument": "Geçersiz bağımsız değişken",
     "commandFailed": "Docker komutu başarısız oldu",
     "parse": "Beklenmeyen Docker çıktısı",
-    "wsl": "WSL hatası"
+    "wsl": "WSL hatası",
+    "distroNotRunning": "Dağıtım çalışmıyor"
   },
   "hint": {
     "notInstalled": "Docker Engine'i dağıtımın içine yükleyin, ardından yenileyin.",
@@ -36,7 +37,8 @@
     "invalidArgument": "İstek değeri Docker'a ulaşmadan reddedildi.",
     "commandFailed": "Docker bir hata bildirdi; yukarıdaki iletiye bakın.",
     "parse": "Docker beklenmeyen bir biçimde çıktı döndürdü.",
-    "wsl": "Dağıtımın içinde komut çalıştırılamadı."
+    "wsl": "Dağıtımın içinde komut çalıştırılamadı.",
+    "distroNotRunning": "{{distro}} uygulamasını başlatın, ardından yenileyin."
   },
   "tab": {
     "containers": "Kapsayıcılar",

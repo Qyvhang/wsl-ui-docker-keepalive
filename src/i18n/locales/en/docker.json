@@ -26,7 +26,8 @@
     "invalidArgument": "Invalid argument",
     "commandFailed": "Docker command failed",
     "parse": "Unexpected Docker output",
-    "wsl": "WSL error"
+    "wsl": "WSL error",
+    "distroNotRunning": "Distribution is not running"
   },
   "hint": {
     "notInstalled": "Install Docker Engine inside the distribution, then refresh.",
@@ -36,7 +37,8 @@
     "invalidArgument": "The request value was rejected before it reached Docker.",
     "commandFailed": "Docker reported an error; see the message above.",
     "parse": "Docker returned output in an unexpected format.",
-    "wsl": "Could not run a command inside the distribution."
+    "wsl": "Could not run a command inside the distribution.",
+    "distroNotRunning": "Start {{distro}}, then refresh."
   },
   "tab": {
     "containers": "Containers",

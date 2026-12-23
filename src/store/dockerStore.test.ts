@@ -95,13 +95,17 @@ describe("dockerStore", () => {
     });
   });
 
-  it("selectDistro loads the engine and lists for the newly selected distro", async () => {
-    useDockerStore.getState().selectDistro("Ubuntu");
+  it("selectDistro only changes the selection; refresh loads it", async () => {
+    useDockerStore.setState({ distro: "Other", engine: ubuntuEngine });
 
-    await vi.waitFor(() => {
-      expect(useDockerStore.getState().engine?.available).toBe(true);
-    });
+    useDockerStore.getState().selectDistro("Ubuntu");
+    expect(useDockerStore.getState().distro).toBe("Ubuntu");
+    expect(useDockerStore.getState().engine).toBeNull();
+    expect(service.engineStatus).not.toHaveBeenCalled();
+
+    await useDockerStore.getState().refresh();
     expect(service.engineStatus).toHaveBeenCalledWith("Ubuntu");
+    expect(useDockerStore.getState().engine?.available).toBe(true);
   });
 
   it("clears resources when the engine is unavailable", async () => {
@@ -193,10 +197,12 @@ describe("dockerStore", () => {
 
     const store = useDockerStore.getState();
     store.selectDistro("Ubuntu");
+    const first = store.refresh();
     store.selectDistro("Debian");
+    const second = store.refresh();
 
     resolveFirst(ubuntuEngine);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.all([first, second]);
 
     const state = useDockerStore.getState();
     expect(state.engine?.distro).toBe("Debian");

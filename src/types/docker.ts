@@ -10,7 +10,8 @@ export type DockerErrorKind =
   | "invalidArgument"
   | "commandFailed"
   | "parse"
-  | "wsl";
+  | "wsl"
+  | "distroNotRunning";
 
 export interface DockerError {
   kind: DockerErrorKind;

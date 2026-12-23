@@ -114,11 +114,8 @@ export const useDockerStore = create<DockerStore>((set, get) => {
         ...emptyResources(),
         error: null,
         loadedAt: null,
-        loading: Boolean(distro),
+        loading: false,
       });
-      if (distro) {
-        void get().refresh();
-      }
     },
 
     refresh: async () => {

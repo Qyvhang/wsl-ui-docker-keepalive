@@ -26,7 +26,8 @@
     "invalidArgument": "無効な引数",
     "commandFailed": "Docker コマンドが失敗しました",
     "parse": "予期しない Docker の出力",
-    "wsl": "WSL エラー"
+    "wsl": "WSL エラー",
+    "distroNotRunning": "ディストリビューションが実行されていません"
   },
   "hint": {
     "notInstalled": "ディストリビューション内に Docker Engine をインストールしてから更新してください。",
@@ -36,7 +37,8 @@
     "invalidArgument": "要求値は Docker に到達する前に拒否されました。",
     "commandFailed": "Docker がエラーを報告しました。上記のメッセージを確認してください。",
     "parse": "Docker が予期しない形式の出力を返しました。",
-    "wsl": "ディストリビューション内でコマンドを実行できませんでした。"
+    "wsl": "ディストリビューション内でコマンドを実行できませんでした。",
+    "distroNotRunning": "{{distro}}を起動してから、更新してください。"
   },
   "tab": {
     "containers": "コンテナ",

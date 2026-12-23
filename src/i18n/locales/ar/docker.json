@@ -26,7 +26,8 @@
     "invalidArgument": "وسيطة غير صالحة",
     "commandFailed": "فشل أمر Docker",
     "parse": "ناتج Docker غير متوقع",
-    "wsl": "خطأ WSL"
+    "wsl": "خطأ WSL",
+    "distroNotRunning": "التوزيعة غير قيد التشغيل"
   },
   "hint": {
     "notInstalled": "ثبّت Docker Engine داخل التوزيعة، ثم قم بالتحديث.",
@@ -36,7 +37,8 @@
     "invalidArgument": "تم رفض قيمة الطلب قبل وصولها إلى Docker.",
     "commandFailed": "أبلغ Docker عن خطأ؛ راجع الرسالة أعلاه.",
     "parse": "أعاد Docker ناتجًا بتنسيق غير متوقع.",
-    "wsl": "تعذّر تشغيل أمر داخل التوزيعة."
+    "wsl": "تعذّر تشغيل أمر داخل التوزيعة.",
+    "distroNotRunning": "شغّل {{distro}}، ثم حدّث."
   },
   "tab": {
     "containers": "الحاويات",

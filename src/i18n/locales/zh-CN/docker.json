@@ -26,7 +26,8 @@
     "invalidArgument": "参数无效",
     "commandFailed": "Docker 命令失败",
     "parse": "Docker 输出格式异常",
-    "wsl": "WSL 错误"
+    "wsl": "WSL 错误",
+    "distroNotRunning": "发行版未运行"
   },
   "hint": {
     "notInstalled": "请先在该发行版内安装 Docker Engine，然后刷新。",
@@ -36,7 +37,8 @@
     "invalidArgument": "请求值在到达 Docker 之前被拒绝。",
     "commandFailed": "Docker 返回了错误，请查看上面的信息。",
     "parse": "Docker 返回了无法识别的输出。",
-    "wsl": "无法在发行版内执行命令。"
+    "wsl": "无法在发行版内执行命令。",
+    "distroNotRunning": "请先启动 {{distro}}，然后刷新。"
   },
   "tab": {
     "containers": "容器",

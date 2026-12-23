@@ -26,7 +26,8 @@
     "invalidArgument": "Nieprawidłowy argument",
     "commandFailed": "Polecenie Docker nie powiodło się",
     "parse": "Nieoczekiwane dane wyjściowe Docker",
-    "wsl": "Błąd WSL"
+    "wsl": "Błąd WSL",
+    "distroNotRunning": "Dystrybucja nie jest uruchomiona"
   },
   "hint": {
     "notInstalled": "Zainstaluj Docker Engine w dystrybucji, a następnie odśwież.",
@@ -36,7 +37,8 @@
     "invalidArgument": "Wartość żądania została odrzucona, zanim dotarła do Docker.",
     "commandFailed": "Docker zgłosił błąd; zobacz komunikat powyżej.",
     "parse": "Docker zwrócił dane wyjściowe w nieoczekiwanym formacie.",
-    "wsl": "Nie udało się uruchomić polecenia w dystrybucji."
+    "wsl": "Nie udało się uruchomić polecenia w dystrybucji.",
+    "distroNotRunning": "Uruchom {{distro}}, a następnie odśwież."
   },
   "tab": {
     "containers": "Kontenery",

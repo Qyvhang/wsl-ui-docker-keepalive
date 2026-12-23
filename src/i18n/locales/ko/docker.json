@@ -26,7 +26,8 @@
     "invalidArgument": "잘못된 인수입니다",
     "commandFailed": "Docker 명령이 실패했습니다",
     "parse": "예상치 못한 Docker 출력입니다",
-    "wsl": "WSL 오류"
+    "wsl": "WSL 오류",
+    "distroNotRunning": "배포판이 실행 중이 아닙니다"
   },
   "hint": {
     "notInstalled": "배포판에 Docker Engine을 설치한 후 새로 고침하세요.",
@@ -36,7 +37,8 @@
     "invalidArgument": "요청 값이 Docker에 도달하기 전에 거부되었습니다.",
     "commandFailed": "Docker에서 오류가 발생했습니다. 위 메시지를 확인하세요.",
     "parse": "Docker가 예상치 못한 형식으로 출력을 반환했습니다.",
-    "wsl": "배포판 내에서 명령을 실행할 수 없습니다."
+    "wsl": "배포판 내에서 명령을 실행할 수 없습니다.",
+    "distroNotRunning": "{{distro}}을(를) 시작한 다음 새로 고침하세요."
   },
   "tab": {
     "containers": "컨테이너",

@@ -26,7 +26,8 @@
     "invalidArgument": "參數無效",
     "commandFailed": "Docker 命令失敗",
     "parse": "Docker 輸出格式異常",
-    "wsl": "WSL 錯誤"
+    "wsl": "WSL 錯誤",
+    "distroNotRunning": "發行版未執行"
   },
   "hint": {
     "notInstalled": "請先在該發行版內安裝 Docker Engine，然後重新整理。",
@@ -36,7 +37,8 @@
     "invalidArgument": "請求值在到達 Docker 之前被拒絕。",
     "commandFailed": "Docker 回傳了錯誤，請查看上面的訊息。",
     "parse": "Docker 回傳了無法識別的輸出。",
-    "wsl": "無法在發行版內執行命令。"
+    "wsl": "無法在發行版內執行命令。",
+    "distroNotRunning": "請先啟動 {{distro}}，然後重新整理。"
   },
   "tab": {
     "containers": "容器",

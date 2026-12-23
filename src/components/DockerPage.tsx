@@ -5,7 +5,7 @@
  * labels, status dots and the same button/modal primitives.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useDistroStore } from "../store/distroStore";
@@ -157,22 +157,22 @@ export function DockerPage() {
   const [logsError, setLogsError] = useState<DockerError | null>(null);
   const [statsByContainer, setStatsByContainer] = useState<Record<string, DockerContainerStats>>({});
 
-  // Keep the selected distro valid as WSL distros start/stop. The card opens
-  // this page after selecting its distro, and DockerWindow polls the distro
-  // list, so no extra refresh is needed here.
-  const sawDistrosRef = useRef(false);
+  const distroRunning = distro !== null && runningDistros.includes(distro);
+
+  // Without an explicit request (a window opened without a target) fall back to
+  // the first running distribution. An explicit choice is never replaced.
   useEffect(() => {
-    if (distributions.length > 0) sawDistrosRef.current = true;
-    if (runningDistros.length === 0) {
-      // Only drop the remembered choice after the list actually produced
-      // distros; a first fetch still in flight must not clear the target.
-      if (!distroListLoading && sawDistrosRef.current && distro) selectDistro(null);
-      return;
-    }
-    if (!distro || !runningDistros.includes(distro)) {
-      selectDistro(runningDistros[0]);
-    }
-  }, [distributions.length, distroListLoading, runningDistros, distro, selectDistro]);
+    if (distro) return;
+    if (distroListLoading || runningDistros.length === 0) return;
+    selectDistro(runningDistros[0]);
+  }, [distro, distroListLoading, runningDistros, selectDistro]);
+
+  // Load the engine and lists only while the selected distribution is running;
+  // `wsl -d` would otherwise start a stopped distribution.
+  useEffect(() => {
+    if (!distro || !distroRunning) return;
+    void refresh();
+  }, [distro, distroRunning, refresh]);
 
   // A dialog opened against the previous distro must not stay open after the
   // selection changes; the resources it names belong to another engine.
@@ -187,9 +187,9 @@ export function DockerPage() {
 
   // Live CPU / memory samples for running containers (`docker stats` needs a
   // second of its own, so it is polled separately from the resource lists).
-  const distroRunning = distro !== null && runningDistros.includes(distro);
+  const hasRunningContainers = containers.some((container) => container.running);
   useEffect(() => {
-    if (!distro || !distroRunning || !engine?.available || tab !== "containers") return;
+    if (!distro || !distroRunning || !engine?.available || tab !== "containers" || !hasRunningContainers) return;
     let cancelled = false;
     let timer: number | undefined;
 
@@ -219,14 +219,18 @@ export function DockerPage() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [distro, distroRunning, engine?.available, tab]);
+  }, [distro, distroRunning, engine?.available, tab, hasRunningContainers]);
 
   const busy = loading || Boolean(pendingAction);
-  const distroUnavailable = Boolean(distro) && engine !== null && !engine.available;
+  const distroUnavailable = distroRunning && engine !== null && !engine.available;
+  const distroNotRunning = distro !== null && !distroRunning && !distroListLoading;
 
   const engineBadge = useMemo(() => {
     if (!distro) {
       return { dot: "status-dot status-dot-stopped", label: t("engine.noDistro") };
+    }
+    if (!distroRunning) {
+      return { dot: "status-dot status-dot-stopped", label: t("errorKind.distroNotRunning") };
     }
     if (!engine) {
       return { dot: "status-dot status-dot-warning animate-pulse", label: t("engine.checking") };
@@ -241,7 +245,7 @@ export function DockerPage() {
       dot: "status-dot status-dot-error",
       label: t(`errorKind.${engine.error?.kind ?? "commandFailed"}`),
     };
-  }, [distro, engine, t]);
+  }, [distro, distroRunning, engine, t]);
 
   // Load logs when the modal opens, the tail size changes, or the distro changes.
   useEffect(() => {
@@ -595,12 +599,19 @@ export function DockerPage() {
               onChange={(event) => selectDistro(event.target.value || null)}
               className="bg-theme-bg-tertiary border border-theme-border-secondary rounded-md px-2.5 py-1.5 text-sm text-theme-text-primary focus:outline-none focus:border-theme-border-accent"
             >
-              {runningDistros.length === 0 && <option value="">{t("noRunningDistro")}</option>}
+              {runningDistros.length === 0 && !distro && (
+                <option value="">{t("noRunningDistro")}</option>
+              )}
               {runningDistros.map((name) => (
                 <option key={name} value={name}>
                   {name}
                 </option>
               ))}
+              {distro && !runningDistros.includes(distro) && (
+                <option key={distro} value={distro}>
+                  {distro}
+                </option>
+              )}
             </select>
           </div>
 
@@ -672,8 +683,25 @@ export function DockerPage() {
           </div>
         )}
 
+        {/* Selected distro is not running */}
+        {distroNotRunning && (
+          <div className="module-card p-8 max-w-2xl mx-auto mt-8" data-testid="docker-distro-stopped">
+            <div className="flex items-start gap-3">
+              <WarningIcon size="lg" className="text-theme-status-warning shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-theme-text-primary">
+                  {t("errorKind.distroNotRunning")}
+                </h2>
+                <p className="mt-1 text-xs text-theme-text-secondary break-words">
+                  {t("hint.distroNotRunning", { distro: distro ?? "" })}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* No running distro */}
-        {runningDistros.length === 0 && !distroListLoading && (
+        {!distro && !distroListLoading && (
           <div className="module-card p-10 text-center max-w-xl mx-auto mt-10" data-testid="docker-empty-distro">
             <ContainerIcon size="xl" className="mx-auto text-theme-text-muted mb-3" />
             <h2 className="text-sm font-semibold text-theme-text-primary mb-1">
@@ -684,7 +712,7 @@ export function DockerPage() {
         )}
 
         {/* Engine not available */}
-        {runningDistros.length > 0 && distroUnavailable && (
+        {distroRunning && distroUnavailable && (
           <div className="module-card p-8 max-w-2xl mx-auto mt-8" data-testid="docker-unavailable">
             <div className="flex items-start gap-3">
               <WarningIcon size="lg" className="text-theme-status-warning shrink-0 mt-0.5" />
@@ -703,15 +731,15 @@ export function DockerPage() {
           </div>
         )}
 
-        {/* Loading first snapshot (or waiting for the distro selection) */}
-        {runningDistros.length > 0 && !distroUnavailable && (!engine || !distro) && (
+        {/* Loading the first snapshot for the running distro */}
+        {distroRunning && !engine && (
           <div className="flex items-center justify-center py-16">
             <LoadingSpinner size="md" label={t("loading")} />
           </div>
         )}
 
         {/* Ready */}
-        {runningDistros.length > 0 && !distroUnavailable && distro && engine?.available && (
+        {distroRunning && engine?.available && (
           <div data-testid="docker-content">
             {renderTabBar()}
             {tab === "containers" && renderContainers()}

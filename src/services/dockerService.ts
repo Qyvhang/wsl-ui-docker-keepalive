@@ -25,6 +25,7 @@ const ERROR_KINDS: DockerErrorKind[] = [
   "commandFailed",
   "parse",
   "wsl",
+  "distroNotRunning",
 ];
 
 function toKind(value: unknown): DockerErrorKind {

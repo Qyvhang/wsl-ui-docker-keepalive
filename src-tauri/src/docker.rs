@@ -43,6 +43,7 @@ pub enum DockerErrorKind {
     CommandFailed,
     Parse,
     Wsl,
+    DistroNotRunning,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -380,6 +381,43 @@ fn string_array(value: &Value, pointer: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// `wsl -d <distro> --exec ...` starts a stopped distribution, so every Docker
+/// command verifies the distribution is running first. The running list is
+/// cached briefly so parallel commands of one refresh share a single
+/// `wsl -l --running`.
+fn ensure_distro_running(distro: &str) -> Result<(), DockerError> {
+    use std::time::{Duration, Instant};
+
+    static CACHE: LazyLock<Mutex<Option<(Instant, Vec<String>)>>> =
+        LazyLock::new(|| Mutex::new(None));
+    const TTL: Duration = Duration::from_millis(1500);
+
+    let now = Instant::now();
+    let cached = CACHE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let running = match cached {
+        Some((at, names)) if now.duration_since(at) < TTL => names,
+        _ => {
+            let names = crate::wsl::list_running_distribution_names().map_err(|error| {
+                DockerError::new(
+                    DockerErrorKind::Wsl,
+                    format!("failed to list running distributions: {}", error),
+                )
+            })?;
+            *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, names.clone()));
+            names
+        }
+    };
+
+    if running.iter().any(|name| name.eq_ignore_ascii_case(distro)) {
+        Ok(())
+    } else {
+        Err(DockerError::new(
+            DockerErrorKind::DistroNotRunning,
+            format!("distribution '{}' is not running", distro),
+        ))
+    }
+}
+
 // ==================== Probe ====================
 
 /// Check whether a distribution has a reachable Docker daemon.
@@ -388,6 +426,15 @@ fn string_array(value: &Value, pointer: &str) -> Vec<String> {
 /// the classified error, so a UI can list every distro in one pass.
 pub fn probe(distro: &str) -> DockerEngine {
     if let Err(error) = validate_distro(distro) {
+        return DockerEngine {
+            distro: distro.to_string(),
+            available: false,
+            server_version: None,
+            error: Some(error),
+        };
+    }
+
+    if let Err(error) = ensure_distro_running(distro) {
         return DockerEngine {
             distro: distro.to_string(),
             available: false,
@@ -420,6 +467,7 @@ pub fn probe(distro: &str) -> DockerEngine {
 
 pub fn list_containers(distro: &str, all: bool) -> Result<Vec<DockerContainer>, DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     let args: &[&str] = if all {
         &["ps", "-aq", "--no-trunc"]
     } else {
@@ -507,6 +555,7 @@ pub fn container_action(
     action: ContainerAction,
 ) -> Result<(), DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     validate_ref(container, "container")?;
     match action {
         ContainerAction::Start => {
@@ -537,6 +586,7 @@ pub fn container_logs(
     tail: Option<usize>,
 ) -> Result<DockerLogs, DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     validate_ref(container, "container")?;
     let tail = tail.unwrap_or(DEFAULT_LOG_TAIL);
     if tail == 0 || tail > MAX_LOG_TAIL {
@@ -577,18 +627,7 @@ fn truncate_stream(value: String) -> String {
 /// this on its own polling cadence rather than on every list refresh.
 pub fn container_stats(distro: &str) -> Result<Vec<DockerContainerStats>, DockerError> {
     validate_distro(distro)?;
-
-    // `wsl -d <distro> --exec ...` starts a stopped distribution, so make sure
-    // polling never revives a distro the user stopped.
-    let running = crate::wsl::list_running_distribution_names().map_err(|error| {
-        DockerError::new(
-            DockerErrorKind::Wsl,
-            format!("failed to list running distributions: {}", error),
-        )
-    })?;
-    if !running.iter().any(|name| name.eq_ignore_ascii_case(distro)) {
-        return Ok(Vec::new());
-    }
+    ensure_distro_running(distro)?;
 
     let stdout = run_docker(
         distro,
@@ -684,6 +723,7 @@ fn parse_docker_size(text: &str) -> u64 {
 
 pub fn list_images(distro: &str) -> Result<Vec<DockerImage>, DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     let ids = list_ids(distro, &["images", "-aq", "--no-trunc"])?;
     let values = inspect(distro, "image", &ids)?;
     Ok(values.into_iter().map(parse_image).collect())
@@ -703,6 +743,7 @@ fn parse_image(image: Value) -> DockerImage {
 
 pub fn remove_image(distro: &str, image: &str, force: bool) -> Result<(), DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     validate_image_ref(image)?;
     if force {
         run_docker(distro, &["rmi", "-f", image])?;
@@ -714,6 +755,7 @@ pub fn remove_image(distro: &str, image: &str, force: bool) -> Result<(), Docker
 
 pub fn prune_images(distro: &str) -> Result<String, DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     run_docker(distro, &["image", "prune", "-f"])
 }
 
@@ -721,6 +763,7 @@ pub fn prune_images(distro: &str) -> Result<String, DockerError> {
 
 pub fn list_volumes(distro: &str) -> Result<Vec<DockerVolume>, DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     let names = list_ids(distro, &["volume", "ls", "-q"])?;
     let values = inspect(distro, "volume", &names)?;
     Ok(values.into_iter().map(parse_volume).collect())
@@ -738,6 +781,7 @@ fn parse_volume(volume: Value) -> DockerVolume {
 
 pub fn remove_volume(distro: &str, name: &str) -> Result<(), DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     validate_ref(name, "volume")?;
     run_docker(distro, &["volume", "rm", name])?;
     Ok(())
@@ -745,6 +789,7 @@ pub fn remove_volume(distro: &str, name: &str) -> Result<(), DockerError> {
 
 pub fn prune_volumes(distro: &str) -> Result<String, DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     run_docker(distro, &["volume", "prune", "-f"])
 }
 
@@ -752,6 +797,7 @@ pub fn prune_volumes(distro: &str) -> Result<String, DockerError> {
 
 pub fn list_networks(distro: &str) -> Result<Vec<DockerNetwork>, DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     let ids = list_ids(distro, &["network", "ls", "-q", "--no-trunc"])?;
     let values = inspect(distro, "network", &ids)?;
     Ok(values.into_iter().map(parse_network).collect())
@@ -789,6 +835,7 @@ fn parse_network(network: Value) -> DockerNetwork {
 
 pub fn remove_network(distro: &str, network: &str) -> Result<(), DockerError> {
     validate_distro(distro)?;
+    ensure_distro_running(distro)?;
     validate_ref(network, "network")?;
     run_docker(distro, &["network", "rm", network])?;
     Ok(())
