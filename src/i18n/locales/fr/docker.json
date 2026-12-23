@@ -1,0 +1,126 @@
+{
+  "title": "Conteneurs Docker",
+  "subtitle": "Gérez les moteurs Docker exécutés dans vos distributions WSL",
+  "back": "Retour",
+  "windowClose": "Fermer la fenêtre",
+  "distro": "Distribution",
+  "noRunningDistro": "Aucune distribution en cours d'exécution",
+  "refresh": "Actualiser",
+  "loading": "Chargement…",
+  "dismiss": "Ignorer",
+  "close": "Fermer",
+  "engine": {
+    "noDistro": "Aucune distribution sélectionnée",
+    "checking": "Vérification de Docker…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Le moteur Docker est indisponible."
+  },
+  "health": {
+    "healthy": "Sain",
+    "unhealthy": "Non sain",
+    "starting": "Démarrage"
+  },
+  "errorKind": {
+    "notInstalled": "Docker n'est pas installé",
+    "daemonUnavailable": "Le démon Docker n'est pas en cours d'exécution",
+    "permissionDenied": "Permission refusée",
+    "timeout": "La commande Docker a expiré",
+    "invalidArgument": "Argument invalide",
+    "commandFailed": "La commande Docker a échoué",
+    "parse": "Sortie Docker inattendue",
+    "wsl": "Erreur WSL"
+  },
+  "hint": {
+    "notInstalled": "Installez Docker Engine dans la distribution, puis actualisez.",
+    "daemonUnavailable": "Démarrez le service Docker dans la distribution, par ex. sudo systemctl start docker",
+    "permissionDenied": "Ajoutez votre utilisateur au groupe docker (sudo usermod -aG docker $USER) et redémarrez la distribution.",
+    "timeout": "La distribution n'a pas répondu à temps. Vérifiez que le démon est sain et réessayez.",
+    "invalidArgument": "La valeur de la requête a été rejetée avant d'atteindre Docker.",
+    "commandFailed": "Docker a signalé une erreur ; consultez le message ci-dessus.",
+    "parse": "Docker a renvoyé une sortie dans un format inattendu.",
+    "wsl": "Impossible d'exécuter une commande dans la distribution."
+  },
+  "tab": {
+    "containers": "Conteneurs",
+    "images": "Images",
+    "volumes": "Volumes",
+    "networks": "Réseaux"
+  },
+  "state": {
+    "running": "En cours d'exécution",
+    "paused": "En pause",
+    "exited": "Arrêté",
+    "created": "Créé",
+    "restarting": "Redémarrage",
+    "dead": "Mort"
+  },
+  "action": {
+    "start": "Démarrer",
+    "stop": "Arrêter",
+    "restart": "Redémarrer",
+    "logs": "Journaux",
+    "delete": "Supprimer",
+    "unpause": "Reprendre"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Mémoire"
+  },
+  "column": {
+    "name": "Nom",
+    "id": "ID",
+    "size": "Taille",
+    "created": "Créé",
+    "actions": "Actions"
+  },
+  "containers": {
+    "empty": "Aucun conteneur trouvé dans cette distribution.",
+    "noPorts": "Aucun port publié",
+    "deleteTitle": "Supprimer le conteneur",
+    "deleteMessage": "Supprimer le conteneur « {{name}} » ? Les conteneurs en cours d'exécution seront arrêtés et supprimés."
+  },
+  "images": {
+    "empty": "Aucune image trouvée dans cette distribution.",
+    "dangling": "Orpheline",
+    "prune": "Purger les orphelines",
+    "pruneTitle": "Purger les images orphelines",
+    "pruneMessage": "Supprimer toutes les images orphelines (non étiquetées) ?",
+    "deleteTitle": "Supprimer l'image",
+    "deleteMessage": "Supprimer l'image « {{name}} » ?"
+  },
+  "volumes": {
+    "empty": "Aucun volume trouvé dans cette distribution.",
+    "prune": "Purger les inutilisés",
+    "pruneTitle": "Purger les volumes inutilisés",
+    "pruneMessage": "Supprimer les volumes non utilisés par un conteneur ?",
+    "deleteTitle": "Supprimer le volume",
+    "deleteMessage": "Supprimer le volume « {{name}} » ?"
+  },
+  "networks": {
+    "empty": "Aucun réseau trouvé dans cette distribution.",
+    "internal": "Interne",
+    "noContainers": "Aucun conteneur attaché",
+    "builtin": "Réseau intégré (impossible à supprimer)",
+    "deleteTitle": "Supprimer le réseau",
+    "deleteMessage": "Supprimer le réseau « {{name}} » ?"
+  },
+  "logs": {
+    "title": "Journaux — {{name}}",
+    "tail": "Lignes",
+    "empty": "Aucune sortie de journal."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Démarrez d'abord {{distro}}, puis ouvrez ses conteneurs Docker.",
+    "unavailableTitle": "Docker n'est pas disponible dans {{distro}}"
+  },
+  "prune": {
+    "imagesDone": "Images orphelines supprimées",
+    "volumesDone": "Volumes inutilisés supprimés",
+    "nothing": "Rien à supprimer."
+  },
+  "empty": {
+    "noDistroTitle": "Aucune distribution WSL en cours d'exécution",
+    "noDistroHint": "Démarrez une distribution avec Docker installé depuis la page principale, puis revenez ici."
+  }
+}

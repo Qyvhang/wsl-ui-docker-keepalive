@@ -8,14 +8,12 @@ import { useSettingsStore } from "./store/settingsStore";
 import { useNotificationStore } from "./store/notificationStore";
 import { usePreflightStore } from "./store/preflightStore";
 import { useActionsStore } from "./store/actionsStore";
-import { useDockerStore } from "./store/dockerStore";
 import { usePolling } from "./hooks/usePolling";
 import { useReviewPrompt } from "./hooks/useReviewPrompt";
 import { Header } from "./components/Header";
 import { DistroList } from "./components/DistroList";
 import { StatusBar } from "./components/StatusBar";
 import { SettingsPage } from "./components/SettingsPage";
-import { DockerPage } from "./components/DockerPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NotificationBanner } from "./components/NotificationBanner";
 import { PreflightBanner } from "./components/PreflightBanner";
@@ -29,7 +27,7 @@ import { wslService } from "./services/wslService";
 import { trackAppStarted } from "./services/telemetryService";
 import { info, debug } from "./utils/logger";
 
-type AppPage = "main" | "settings" | "docker";
+type AppPage = "main" | "settings";
 
 function App() {
   const { t, i18n } = useTranslation("errors");
@@ -44,11 +42,6 @@ function App() {
   const [showCloseDialog, setShowCloseDialog] = useState(false);
   const [showTelemetryOptIn, setShowTelemetryOptIn] = useState(false);
   const telemetryTrackedRef = useRef(false);
-
-  const openDockerForDistro = useCallback((distro: string) => {
-    useDockerStore.getState().selectDistro(distro);
-    setCurrentPage("docker");
-  }, []);
   const {
     shouldShowPrompt: showReviewPrompt,
     handleReview,
@@ -215,15 +208,11 @@ function App() {
     };
   }, []);
 
-  if (currentPage === "settings" || currentPage === "docker") {
+  if (currentPage === "settings") {
     return (
       <ErrorBoundary>
         <div className="flex flex-col h-screen">
-          {currentPage === "settings" ? (
-            <SettingsPage onBack={() => setCurrentPage("main")} />
-          ) : (
-            <DockerPage onBack={() => setCurrentPage("main")} />
-          )}
+          <SettingsPage onBack={() => setCurrentPage("main")} />
         </div>
         {/* Close dialog must be rendered on all pages */}
         <CloseActionDialog
@@ -326,7 +315,7 @@ function App() {
               onDismiss={() => removeNotification(notification.id)}
             />
           ))}
-          <DistroList onOpenDocker={openDockerForDistro} />
+          <DistroList />
         </main>
         <StatusBar />
 

@@ -114,4 +114,8 @@ export const dockerService = {
 
   removeNetwork: (distro: string, id: string) =>
     call<void>("docker_remove_network", { distro, id }),
+
+  openWindow: (distro: string) => call<void>("open_docker_window", { distro }),
+
+  windowTarget: () => call<string | null>("docker_window_target"),
 };

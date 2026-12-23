@@ -615,6 +615,8 @@ fn main() {
             docker::docker_prune_volumes,
             docker::docker_list_networks,
             docker::docker_remove_network,
+            docker::open_docker_window,
+            docker::docker_window_target,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

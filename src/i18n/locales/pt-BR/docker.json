@@ -1,0 +1,126 @@
+{
+  "title": "Contêineres Docker",
+  "subtitle": "Gerencie os mecanismos Docker em execução nas suas distribuições WSL",
+  "back": "Voltar",
+  "windowClose": "Fechar janela",
+  "distro": "Distribuição",
+  "noRunningDistro": "Nenhuma distribuição em execução",
+  "refresh": "Atualizar",
+  "loading": "Carregando…",
+  "dismiss": "Dispensar",
+  "close": "Fechar",
+  "engine": {
+    "noDistro": "Nenhuma distribuição selecionada",
+    "checking": "Verificando Docker…",
+    "connected": "Docker {{version}}",
+    "unavailable": "O mecanismo Docker está indisponível."
+  },
+  "health": {
+    "healthy": "Saudável",
+    "unhealthy": "Não saudável",
+    "starting": "Iniciando"
+  },
+  "errorKind": {
+    "notInstalled": "O Docker não está instalado",
+    "daemonUnavailable": "O daemon do Docker não está em execução",
+    "permissionDenied": "Permissão negada",
+    "timeout": "O comando Docker excedeu o tempo limite",
+    "invalidArgument": "Argumento inválido",
+    "commandFailed": "O comando Docker falhou",
+    "parse": "Saída inesperada do Docker",
+    "wsl": "Erro do WSL"
+  },
+  "hint": {
+    "notInstalled": "Instale o Docker Engine dentro da distribuição e depois atualize.",
+    "daemonUnavailable": "Inicie o serviço Docker dentro da distribuição, por exemplo: sudo systemctl start docker",
+    "permissionDenied": "Adicione seu usuário ao grupo docker (sudo usermod -aG docker $USER) e reinicie a distribuição.",
+    "timeout": "A distribuição não respondeu a tempo. Verifique se o daemon está saudável e tente novamente.",
+    "invalidArgument": "O valor da solicitação foi rejeitado antes de chegar ao Docker.",
+    "commandFailed": "O Docker relatou um erro; veja a mensagem acima.",
+    "parse": "O Docker retornou uma saída em formato inesperado.",
+    "wsl": "Não foi possível executar um comando dentro da distribuição."
+  },
+  "tab": {
+    "containers": "Contêineres",
+    "images": "Imagens",
+    "volumes": "Volumes",
+    "networks": "Redes"
+  },
+  "state": {
+    "running": "Em execução",
+    "paused": "Pausado",
+    "exited": "Encerrado",
+    "created": "Criado",
+    "restarting": "Reiniciando",
+    "dead": "Morto"
+  },
+  "action": {
+    "start": "Iniciar",
+    "stop": "Parar",
+    "restart": "Reiniciar",
+    "logs": "Logs",
+    "delete": "Excluir",
+    "unpause": "Retomar"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Memória"
+  },
+  "column": {
+    "name": "Nome",
+    "id": "ID",
+    "size": "Tamanho",
+    "created": "Criado em",
+    "actions": "Ações"
+  },
+  "containers": {
+    "empty": "Nenhum contêiner encontrado nesta distribuição.",
+    "noPorts": "Nenhuma porta publicada",
+    "deleteTitle": "Excluir contêiner",
+    "deleteMessage": "Excluir o contêiner \"{{name}}\"? Contêineres em execução serão parados e removidos."
+  },
+  "images": {
+    "empty": "Nenhuma imagem encontrada nesta distribuição.",
+    "dangling": "Sem tag",
+    "prune": "Remover sem tag",
+    "pruneTitle": "Remover imagens sem tag",
+    "pruneMessage": "Remover todas as imagens sem tag (dangling)?",
+    "deleteTitle": "Excluir imagem",
+    "deleteMessage": "Excluir a imagem \"{{name}}\"?"
+  },
+  "volumes": {
+    "empty": "Nenhum volume encontrado nesta distribuição.",
+    "prune": "Remover não usados",
+    "pruneTitle": "Remover volumes não usados",
+    "pruneMessage": "Remover os volumes que não estão sendo usados por nenhum contêiner?",
+    "deleteTitle": "Excluir volume",
+    "deleteMessage": "Excluir o volume \"{{name}}\"?"
+  },
+  "networks": {
+    "empty": "Nenhuma rede encontrada nesta distribuição.",
+    "internal": "Interna",
+    "noContainers": "Nenhum contêiner conectado",
+    "builtin": "Rede integrada (não pode ser removida)",
+    "deleteTitle": "Excluir rede",
+    "deleteMessage": "Excluir a rede \"{{name}}\"?"
+  },
+  "logs": {
+    "title": "Logs — {{name}}",
+    "tail": "Linhas",
+    "empty": "Nenhuma saída de log."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Inicie {{distro}} primeiro e depois abra seus contêineres Docker.",
+    "unavailableTitle": "O Docker não está disponível em {{distro}}"
+  },
+  "prune": {
+    "imagesDone": "Imagens sem tag removidas",
+    "volumesDone": "Volumes não usados removidos",
+    "nothing": "Nada para remover."
+  },
+  "empty": {
+    "noDistroTitle": "Nenhuma distribuição WSL em execução",
+    "noDistroHint": "Inicie uma distribuição com o Docker instalado na página principal e depois volte aqui."
+  }
+}

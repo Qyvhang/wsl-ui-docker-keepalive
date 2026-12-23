@@ -1,0 +1,126 @@
+{
+  "title": "Kontenery Docker",
+  "subtitle": "Zarządzaj silnikami Docker działającymi w Twoich dystrybucjach WSL",
+  "back": "Wstecz",
+  "windowClose": "Zamknij okno",
+  "distro": "Dystrybucja",
+  "noRunningDistro": "Brak działającej dystrybucji",
+  "refresh": "Odśwież",
+  "loading": "Ładowanie…",
+  "dismiss": "Odrzuć",
+  "close": "Zamknij",
+  "engine": {
+    "noDistro": "Nie wybrano dystrybucji",
+    "checking": "Sprawdzanie Docker…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Silnik Docker jest niedostępny."
+  },
+  "health": {
+    "healthy": "Sprawny",
+    "unhealthy": "Niesprawny",
+    "starting": "Uruchamianie"
+  },
+  "errorKind": {
+    "notInstalled": "Docker nie jest zainstalowany",
+    "daemonUnavailable": "Demon Docker nie jest uruchomiony",
+    "permissionDenied": "Odmowa dostępu",
+    "timeout": "Przekroczono czas oczekiwania na polecenie Docker",
+    "invalidArgument": "Nieprawidłowy argument",
+    "commandFailed": "Polecenie Docker nie powiodło się",
+    "parse": "Nieoczekiwane dane wyjściowe Docker",
+    "wsl": "Błąd WSL"
+  },
+  "hint": {
+    "notInstalled": "Zainstaluj Docker Engine w dystrybucji, a następnie odśwież.",
+    "daemonUnavailable": "Uruchom usługę Docker w dystrybucji, np. sudo systemctl start docker",
+    "permissionDenied": "Dodaj swojego użytkownika do grupy docker (sudo usermod -aG docker $USER) i uruchom ponownie dystrybucję.",
+    "timeout": "Dystrybucja nie odpowiedziała w porę. Sprawdź, czy demon działa poprawnie, i spróbuj ponownie.",
+    "invalidArgument": "Wartość żądania została odrzucona, zanim dotarła do Docker.",
+    "commandFailed": "Docker zgłosił błąd; zobacz komunikat powyżej.",
+    "parse": "Docker zwrócił dane wyjściowe w nieoczekiwanym formacie.",
+    "wsl": "Nie udało się uruchomić polecenia w dystrybucji."
+  },
+  "tab": {
+    "containers": "Kontenery",
+    "images": "Obrazy",
+    "volumes": "Woluminy",
+    "networks": "Sieci"
+  },
+  "state": {
+    "running": "Działa",
+    "paused": "Wstrzymany",
+    "exited": "Zakończony",
+    "created": "Utworzony",
+    "restarting": "Restartowanie",
+    "dead": "Martwy"
+  },
+  "action": {
+    "start": "Uruchom",
+    "stop": "Zatrzymaj",
+    "restart": "Uruchom ponownie",
+    "logs": "Logi",
+    "delete": "Usuń",
+    "unpause": "Wznów"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Pamięć"
+  },
+  "column": {
+    "name": "Nazwa",
+    "id": "ID",
+    "size": "Rozmiar",
+    "created": "Utworzono",
+    "actions": "Akcje"
+  },
+  "containers": {
+    "empty": "Nie znaleziono kontenerów w tej dystrybucji.",
+    "noPorts": "Brak opublikowanych portów",
+    "deleteTitle": "Usuń kontener",
+    "deleteMessage": "Usunąć kontener „{{name}}”? Działające kontenery zostaną zatrzymane i usunięte."
+  },
+  "images": {
+    "empty": "Nie znaleziono obrazów w tej dystrybucji.",
+    "dangling": "Wiszący",
+    "prune": "Usuń wiszące",
+    "pruneTitle": "Usuń wiszące obrazy",
+    "pruneMessage": "Usunąć wszystkie wiszące (nieoznaczone) obrazy?",
+    "deleteTitle": "Usuń obraz",
+    "deleteMessage": "Usunąć obraz „{{name}}”?"
+  },
+  "volumes": {
+    "empty": "Nie znaleziono woluminów w tej dystrybucji.",
+    "prune": "Usuń nieużywane",
+    "pruneTitle": "Usuń nieużywane woluminy",
+    "pruneMessage": "Usunąć woluminy, które nie są używane przez żaden kontener?",
+    "deleteTitle": "Usuń wolumin",
+    "deleteMessage": "Usunąć wolumin „{{name}}”?"
+  },
+  "networks": {
+    "empty": "Nie znaleziono sieci w tej dystrybucji.",
+    "internal": "Wewnętrzna",
+    "noContainers": "Brak podłączonych kontenerów",
+    "builtin": "Sieć wbudowana (nie można jej usunąć)",
+    "deleteTitle": "Usuń sieć",
+    "deleteMessage": "Usunąć sieć „{{name}}”?"
+  },
+  "logs": {
+    "title": "Logi — {{name}}",
+    "tail": "Wiersze",
+    "empty": "Brak danych wyjściowych w logach."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Najpierw uruchom {{distro}}, a następnie otwórz jego kontenery Docker.",
+    "unavailableTitle": "Docker jest niedostępny w {{distro}}"
+  },
+  "prune": {
+    "imagesDone": "Wiszące obrazy usunięte",
+    "volumesDone": "Nieużywane woluminy usunięte",
+    "nothing": "Nie ma nic do usunięcia."
+  },
+  "empty": {
+    "noDistroTitle": "Brak działającej dystrybucji WSL",
+    "noDistroHint": "Uruchom na stronie głównej dystrybucję z zainstalowanym Docker, a następnie wróć tutaj."
+  }
+}

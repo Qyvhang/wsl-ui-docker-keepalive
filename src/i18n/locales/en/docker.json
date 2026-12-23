@@ -2,6 +2,7 @@
   "title": "Docker containers",
   "subtitle": "Manage Docker engines running inside your WSL distributions",
   "back": "Back",
+  "windowClose": "Close window",
   "distro": "Distro",
   "noRunningDistro": "No running distro",
   "refresh": "Refresh",

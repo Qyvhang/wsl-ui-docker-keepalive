@@ -47,6 +47,8 @@ import {
 
 interface DockerPageProps {
   onBack: () => void;
+  /** Rendered as the root of the standalone Docker window. */
+  standalone?: boolean;
 }
 
 interface ConfirmState {
@@ -109,7 +111,7 @@ function translateHealth(t: TFunction, health: string): string {
 /** Built-in Docker networks cannot be removed. */
 const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
 
-export function DockerPage({ onBack }: DockerPageProps) {
+export function DockerPage({ onBack, standalone = false }: DockerPageProps) {
   const { t, i18n } = useTranslation("docker");
   const distributions = useDistroStore((s) => s.distributions);
   const distroListLoading = useDistroStore((s) => s.isLoading);
@@ -559,7 +561,7 @@ export function DockerPage({ onBack }: DockerPageProps) {
         <div className="flex items-center gap-3 min-w-0">
           <IconButton
             icon={<ChevronLeftIcon size="md" />}
-            label={t("back")}
+            label={standalone ? t("windowClose") : t("back")}
             variant="ghost"
             onClick={onBack}
             data-testid="docker-back-button"

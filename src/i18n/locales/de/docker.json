@@ -1,0 +1,126 @@
+{
+  "title": "Docker-Container",
+  "subtitle": "Verwalten Sie Docker-Engines, die in Ihren WSL-Distributionen laufen",
+  "back": "Zurück",
+  "windowClose": "Fenster schließen",
+  "distro": "Distribution",
+  "noRunningDistro": "Keine laufende Distribution",
+  "refresh": "Aktualisieren",
+  "loading": "Wird geladen…",
+  "dismiss": "Ausblenden",
+  "close": "Schließen",
+  "engine": {
+    "noDistro": "Keine Distribution ausgewählt",
+    "checking": "Docker wird geprüft…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Die Docker-Engine ist nicht verfügbar."
+  },
+  "health": {
+    "healthy": "Fehlerfrei",
+    "unhealthy": "Fehlerhaft",
+    "starting": "Wird gestartet"
+  },
+  "errorKind": {
+    "notInstalled": "Docker ist nicht installiert",
+    "daemonUnavailable": "Docker-Daemon läuft nicht",
+    "permissionDenied": "Zugriff verweigert",
+    "timeout": "Zeitüberschreitung bei Docker-Befehl",
+    "invalidArgument": "Ungültiges Argument",
+    "commandFailed": "Docker-Befehl fehlgeschlagen",
+    "parse": "Unerwartete Docker-Ausgabe",
+    "wsl": "WSL-Fehler"
+  },
+  "hint": {
+    "notInstalled": "Installieren Sie Docker Engine in der Distribution und aktualisieren Sie dann.",
+    "daemonUnavailable": "Starten Sie den Docker-Dienst in der Distribution, z. B. sudo systemctl start docker",
+    "permissionDenied": "Fügen Sie Ihren Benutzer zur Gruppe docker hinzu (sudo usermod -aG docker $USER) und starten Sie die Distribution neu.",
+    "timeout": "Die Distribution hat nicht rechtzeitig geantwortet. Prüfen Sie, ob der Daemon fehlerfrei ist, und versuchen Sie es erneut.",
+    "invalidArgument": "Der Anforderungswert wurde abgelehnt, bevor er Docker erreichte.",
+    "commandFailed": "Docker hat einen Fehler gemeldet; siehe die Meldung oben.",
+    "parse": "Docker hat Ausgaben in einem unerwarteten Format zurückgegeben.",
+    "wsl": "Ein Befehl konnte nicht in der Distribution ausgeführt werden."
+  },
+  "tab": {
+    "containers": "Container",
+    "images": "Images",
+    "volumes": "Volumes",
+    "networks": "Netzwerke"
+  },
+  "state": {
+    "running": "Läuft",
+    "paused": "Angehalten",
+    "exited": "Beendet",
+    "created": "Erstellt",
+    "restarting": "Wird neu gestartet",
+    "dead": "Tot"
+  },
+  "action": {
+    "start": "Starten",
+    "stop": "Stoppen",
+    "restart": "Neu starten",
+    "logs": "Protokolle",
+    "delete": "Löschen",
+    "unpause": "Fortsetzen"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Speicher"
+  },
+  "column": {
+    "name": "Name",
+    "id": "ID",
+    "size": "Größe",
+    "created": "Erstellt",
+    "actions": "Aktionen"
+  },
+  "containers": {
+    "empty": "Keine Container in dieser Distribution gefunden.",
+    "noPorts": "Keine veröffentlichten Ports",
+    "deleteTitle": "Container löschen",
+    "deleteMessage": "Container \"{{name}}\" löschen? Laufende Container werden gestoppt und entfernt."
+  },
+  "images": {
+    "empty": "Keine Images in dieser Distribution gefunden.",
+    "dangling": "Verwaist",
+    "prune": "Verwaiste entfernen",
+    "pruneTitle": "Verwaiste Images entfernen",
+    "pruneMessage": "Alle verwaisten (nicht getaggten) Images entfernen?",
+    "deleteTitle": "Image löschen",
+    "deleteMessage": "Image \"{{name}}\" löschen?"
+  },
+  "volumes": {
+    "empty": "Keine Volumes in dieser Distribution gefunden.",
+    "prune": "Ungenutzte entfernen",
+    "pruneTitle": "Ungenutzte Volumes entfernen",
+    "pruneMessage": "Volumes entfernen, die von keinem Container verwendet werden?",
+    "deleteTitle": "Volume löschen",
+    "deleteMessage": "Volume \"{{name}}\" löschen?"
+  },
+  "networks": {
+    "empty": "Keine Netzwerke in dieser Distribution gefunden.",
+    "internal": "Intern",
+    "noContainers": "Keine Container verbunden",
+    "builtin": "Integriertes Netzwerk (kann nicht entfernt werden)",
+    "deleteTitle": "Netzwerk löschen",
+    "deleteMessage": "Netzwerk \"{{name}}\" löschen?"
+  },
+  "logs": {
+    "title": "Protokolle — {{name}}",
+    "tail": "Zeilen",
+    "empty": "Keine Protokollausgabe."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Starten Sie zuerst {{distro}} und öffnen Sie dann die Docker-Container.",
+    "unavailableTitle": "Docker ist in {{distro}} nicht verfügbar"
+  },
+  "prune": {
+    "imagesDone": "Verwaiste Images entfernt",
+    "volumesDone": "Ungenutzte Volumes entfernt",
+    "nothing": "Nichts zu entfernen."
+  },
+  "empty": {
+    "noDistroTitle": "Keine laufende WSL-Distribution",
+    "noDistroHint": "Starten Sie eine Distribution mit installiertem Docker auf der Hauptseite und kehren Sie dann hierher zurück."
+  }
+}

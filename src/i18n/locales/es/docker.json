@@ -1,0 +1,126 @@
+{
+  "title": "Contenedores Docker",
+  "subtitle": "Administra los motores Docker que se ejecutan dentro de tus distribuciones WSL",
+  "back": "Atrás",
+  "windowClose": "Cerrar ventana",
+  "distro": "Distribución",
+  "noRunningDistro": "Ninguna distribución en ejecución",
+  "refresh": "Actualizar",
+  "loading": "Cargando…",
+  "dismiss": "Descartar",
+  "close": "Cerrar",
+  "engine": {
+    "noDistro": "Ninguna distribución seleccionada",
+    "checking": "Comprobando Docker…",
+    "connected": "Docker {{version}}",
+    "unavailable": "El motor Docker no está disponible."
+  },
+  "health": {
+    "healthy": "Correcto",
+    "unhealthy": "Con errores",
+    "starting": "Iniciando"
+  },
+  "errorKind": {
+    "notInstalled": "Docker no está instalado",
+    "daemonUnavailable": "El demonio Docker no está en ejecución",
+    "permissionDenied": "Permiso denegado",
+    "timeout": "Se agotó el tiempo de espera del comando Docker",
+    "invalidArgument": "Argumento no válido",
+    "commandFailed": "El comando Docker falló",
+    "parse": "Salida inesperada de Docker",
+    "wsl": "Error de WSL"
+  },
+  "hint": {
+    "notInstalled": "Instala Docker Engine dentro de la distribución y luego actualiza.",
+    "daemonUnavailable": "Inicia el servicio Docker dentro de la distribución, p. ej. sudo systemctl start docker",
+    "permissionDenied": "Agrega tu usuario al grupo docker (sudo usermod -aG docker $USER) y reinicia la distribución.",
+    "timeout": "La distribución no respondió a tiempo. Comprueba que el demonio esté correcto e inténtalo de nuevo.",
+    "invalidArgument": "El valor de la solicitud se rechazó antes de llegar a Docker.",
+    "commandFailed": "Docker informó de un error; consulta el mensaje anterior.",
+    "parse": "Docker devolvió una salida con un formato inesperado.",
+    "wsl": "No se pudo ejecutar un comando dentro de la distribución."
+  },
+  "tab": {
+    "containers": "Contenedores",
+    "images": "Imágenes",
+    "volumes": "Volúmenes",
+    "networks": "Redes"
+  },
+  "state": {
+    "running": "En ejecución",
+    "paused": "En pausa",
+    "exited": "Detenido",
+    "created": "Creado",
+    "restarting": "Reiniciando",
+    "dead": "Terminado"
+  },
+  "action": {
+    "start": "Iniciar",
+    "stop": "Detener",
+    "restart": "Reiniciar",
+    "logs": "Registros",
+    "delete": "Eliminar",
+    "unpause": "Reanudar"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Memoria"
+  },
+  "column": {
+    "name": "Nombre",
+    "id": "ID",
+    "size": "Tamaño",
+    "created": "Creado",
+    "actions": "Acciones"
+  },
+  "containers": {
+    "empty": "No se encontraron contenedores en esta distribución.",
+    "noPorts": "Sin puertos publicados",
+    "deleteTitle": "Eliminar contenedor",
+    "deleteMessage": "¿Eliminar el contenedor \"{{name}}\"? Los contenedores en ejecución se detendrán y se eliminarán."
+  },
+  "images": {
+    "empty": "No se encontraron imágenes en esta distribución.",
+    "dangling": "Sin etiqueta",
+    "prune": "Depurar sin etiqueta",
+    "pruneTitle": "Depurar imágenes sin etiqueta",
+    "pruneMessage": "¿Eliminar todas las imágenes sin etiqueta (no etiquetadas)?",
+    "deleteTitle": "Eliminar imagen",
+    "deleteMessage": "¿Eliminar la imagen \"{{name}}\"?"
+  },
+  "volumes": {
+    "empty": "No se encontraron volúmenes en esta distribución.",
+    "prune": "Depurar no usados",
+    "pruneTitle": "Depurar volúmenes no usados",
+    "pruneMessage": "¿Eliminar los volúmenes que no usa ningún contenedor?",
+    "deleteTitle": "Eliminar volumen",
+    "deleteMessage": "¿Eliminar el volumen \"{{name}}\"?"
+  },
+  "networks": {
+    "empty": "No se encontraron redes en esta distribución.",
+    "internal": "Interna",
+    "noContainers": "Sin contenedores conectados",
+    "builtin": "Red integrada (no se puede eliminar)",
+    "deleteTitle": "Eliminar red",
+    "deleteMessage": "¿Eliminar la red \"{{name}}\"?"
+  },
+  "logs": {
+    "title": "Registros — {{name}}",
+    "tail": "Líneas",
+    "empty": "Sin salida de registros."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Inicia {{distro}} primero y luego abre sus contenedores Docker.",
+    "unavailableTitle": "Docker no está disponible en {{distro}}"
+  },
+  "prune": {
+    "imagesDone": "Imágenes sin etiqueta depuradas",
+    "volumesDone": "Volúmenes no usados depurados",
+    "nothing": "No hay nada que eliminar."
+  },
+  "empty": {
+    "noDistroTitle": "Ninguna distribución WSL en ejecución",
+    "noDistroHint": "Inicia una distribución con Docker instalado en la página principal y luego vuelve aquí."
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "title": "Container Docker",
+  "subtitle": "Gestisci i motori Docker in esecuzione nelle tue distribuzioni WSL",
+  "back": "Indietro",
+  "windowClose": "Chiudi finestra",
+  "distro": "Distribuzione",
+  "noRunningDistro": "Nessuna distribuzione in esecuzione",
+  "refresh": "Aggiorna",
+  "loading": "Caricamento…",
+  "dismiss": "Ignora",
+  "close": "Chiudi",
+  "engine": {
+    "noDistro": "Nessuna distribuzione selezionata",
+    "checking": "Verifica di Docker…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Il motore Docker non è disponibile."
+  },
+  "health": {
+    "healthy": "Integro",
+    "unhealthy": "Non integro",
+    "starting": "Avvio in corso"
+  },
+  "errorKind": {
+    "notInstalled": "Docker non è installato",
+    "daemonUnavailable": "Il daemon Docker non è in esecuzione",
+    "permissionDenied": "Autorizzazione negata",
+    "timeout": "Timeout del comando Docker",
+    "invalidArgument": "Argomento non valido",
+    "commandFailed": "Comando Docker non riuscito",
+    "parse": "Output di Docker imprevisto",
+    "wsl": "Errore WSL"
+  },
+  "hint": {
+    "notInstalled": "Installa Docker Engine nella distribuzione, quindi aggiorna.",
+    "daemonUnavailable": "Avvia il servizio Docker nella distribuzione, ad esempio sudo systemctl start docker",
+    "permissionDenied": "Aggiungi il tuo utente al gruppo docker (sudo usermod -aG docker $USER) e riavvia la distribuzione.",
+    "timeout": "La distribuzione non ha risposto in tempo. Verifica che il daemon sia integro e riprova.",
+    "invalidArgument": "Il valore della richiesta è stato rifiutato prima di raggiungere Docker.",
+    "commandFailed": "Docker ha segnalato un errore; vedi il messaggio sopra.",
+    "parse": "Docker ha restituito un output in un formato imprevisto.",
+    "wsl": "Impossibile eseguire un comando all'interno della distribuzione."
+  },
+  "tab": {
+    "containers": "Container",
+    "images": "Immagini",
+    "volumes": "Volumi",
+    "networks": "Reti"
+  },
+  "state": {
+    "running": "In esecuzione",
+    "paused": "In pausa",
+    "exited": "Terminato",
+    "created": "Creato",
+    "restarting": "Riavvio in corso",
+    "dead": "Non attivo"
+  },
+  "action": {
+    "start": "Avvia",
+    "stop": "Arresta",
+    "restart": "Riavvia",
+    "logs": "Log",
+    "delete": "Elimina",
+    "unpause": "Riprendi"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Memoria"
+  },
+  "column": {
+    "name": "Nome",
+    "id": "ID",
+    "size": "Dimensione",
+    "created": "Creato",
+    "actions": "Azioni"
+  },
+  "containers": {
+    "empty": "Nessun container trovato in questa distribuzione.",
+    "noPorts": "Nessuna porta pubblicata",
+    "deleteTitle": "Elimina container",
+    "deleteMessage": "Eliminare il container \"{{name}}\"? I container in esecuzione vengono arrestati e rimossi."
+  },
+  "images": {
+    "empty": "Nessuna immagine trovata in questa distribuzione.",
+    "dangling": "Senza tag",
+    "prune": "Rimuovi senza tag",
+    "pruneTitle": "Rimuovi immagini senza tag",
+    "pruneMessage": "Rimuovere tutte le immagini senza tag?",
+    "deleteTitle": "Elimina immagine",
+    "deleteMessage": "Eliminare l'immagine \"{{name}}\"?"
+  },
+  "volumes": {
+    "empty": "Nessun volume trovato in questa distribuzione.",
+    "prune": "Rimuovi inutilizzati",
+    "pruneTitle": "Rimuovi volumi inutilizzati",
+    "pruneMessage": "Rimuovere i volumi non utilizzati da alcun container?",
+    "deleteTitle": "Elimina volume",
+    "deleteMessage": "Eliminare il volume \"{{name}}\"?"
+  },
+  "networks": {
+    "empty": "Nessuna rete trovata in questa distribuzione.",
+    "internal": "Interna",
+    "noContainers": "Nessun container collegato",
+    "builtin": "Rete predefinita (non può essere rimossa)",
+    "deleteTitle": "Elimina rete",
+    "deleteMessage": "Eliminare la rete \"{{name}}\"?"
+  },
+  "logs": {
+    "title": "Log — {{name}}",
+    "tail": "Righe",
+    "empty": "Nessun output di log."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Avvia prima {{distro}}, poi apri i suoi container Docker.",
+    "unavailableTitle": "Docker non è disponibile in {{distro}}"
+  },
+  "prune": {
+    "imagesDone": "Immagini senza tag rimosse",
+    "volumesDone": "Volumi inutilizzati rimossi",
+    "nothing": "Niente da rimuovere."
+  },
+  "empty": {
+    "noDistroTitle": "Nessuna distribuzione WSL in esecuzione",
+    "noDistroHint": "Avvia dalla pagina principale una distribuzione con Docker installato, poi torna qui."
+  }
+}

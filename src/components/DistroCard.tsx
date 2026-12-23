@@ -17,10 +17,9 @@ import { PlayIcon, StopIcon, TrashIcon, SourceIcon, TerminalWindowIcon, MonitorI
 interface DistroCardProps {
   distro: Distribution;
   index?: number;
-  onOpenDocker?: (distro: string) => void;
 }
 
-function DistroCardComponent({ distro, index = 0, onOpenDocker }: DistroCardProps) {
+function DistroCardComponent({ distro, index = 0 }: DistroCardProps) {
   const { t } = useTranslation("dashboard");
   const { t: tDocker } = useTranslation("docker");
   const addNotification = useNotificationStore((s) => s.addNotification);
@@ -64,7 +63,7 @@ function DistroCardComponent({ distro, index = 0, onOpenDocker }: DistroCardProp
   };
 
   const handleOpenDocker = async () => {
-    if (!onOpenDocker || dockerChecking) return;
+    if (dockerChecking) return;
     if (!isRunning) {
       addNotification({
         type: "warning",
@@ -78,7 +77,7 @@ function DistroCardComponent({ distro, index = 0, onOpenDocker }: DistroCardProp
     try {
       const engine = await dockerService.engineStatus(distro.name);
       if (engine.available) {
-        onOpenDocker(distro.name);
+        await dockerService.openWindow(distro.name);
         return;
       }
       const kind = engine.error?.kind ?? "commandFailed";
@@ -297,21 +296,19 @@ function DistroCardComponent({ distro, index = 0, onOpenDocker }: DistroCardProp
             <span className="truncate">{t('card.rdpShort')}</span>
           </Button>
 
-          {onOpenDocker && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="btn-cyber flex-1 min-w-0 justify-center"
-              icon={<ContainerIcon size="sm" className="text-theme-accent-primary" />}
-              onClick={handleOpenDocker}
-              disabled={isDisabled}
-              loading={dockerChecking}
-              data-testid={`docker-button-${distro.name}`}
-              title={tDocker('card.button')}
-            >
-              <span className="truncate">{tDocker('card.button')}</span>
-            </Button>
-          )}
+          <Button
+            variant="secondary"
+            size="sm"
+            className="btn-cyber flex-1 min-w-0 justify-center"
+            icon={<ContainerIcon size="sm" className="text-theme-accent-primary" />}
+            onClick={handleOpenDocker}
+            disabled={isDisabled}
+            loading={dockerChecking}
+            data-testid={`docker-button-${distro.name}`}
+            title={tDocker('card.button')}
+          >
+            <span className="truncate">{tDocker('card.button')}</span>
+          </Button>
         </div>
 
         {/* Keep running: holds a hidden WSL session while the app is open */}

@@ -10,14 +10,19 @@
 //! works when several distros run their own Docker daemon.
 
 use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::validation::validate_distro_name;
 use crate::wsl::executor::wsl_command::CommandOutput;
 use crate::wsl::executor::wsl_executor;
 use crate::wsl::WslError;
+
+/// Distro the Docker window should open with (or switch to when it already exists).
+static DOCKER_WINDOW_TARGET: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 
 const DEFAULT_LOG_TAIL: usize = 200;
 const MAX_LOG_TAIL: usize = 10_000;
@@ -917,6 +922,50 @@ pub async fn docker_remove_network(distro: String, id: String) -> Result<(), Doc
     tokio::task::spawn_blocking(move || remove_network(&distro, &id))
         .await
         .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+// ==================== Docker window ====================
+
+/// Open the Docker UI in its own window (or focus it and switch the distro).
+#[tauri::command]
+pub async fn open_docker_window(app: AppHandle, distro: String) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+
+    if let Ok(mut target) = DOCKER_WINDOW_TARGET.lock() {
+        *target = Some(distro.clone());
+    }
+
+    if let Some(window) = app.get_webview_window("docker") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        let _ = window.emit("docker-select-distro", &distro);
+        return Ok(());
+    }
+
+    WebviewWindowBuilder::new(&app, "docker", WebviewUrl::App("index.html".into()))
+        .title("Docker — WSL UI")
+        .inner_size(1280.0, 840.0)
+        .min_inner_size(960.0, 600.0)
+        .center()
+        .build()
+        .map_err(|e| {
+            DockerError::new(
+                DockerErrorKind::Wsl,
+                format!("failed to open the Docker window: {}", e),
+            )
+        })?;
+
+    Ok(())
+}
+
+/// Initial distro for a freshly created Docker window.
+#[tauri::command]
+pub fn docker_window_target() -> Option<String> {
+    DOCKER_WINDOW_TARGET
+        .lock()
+        .map(|target| target.clone())
+        .unwrap_or(None)
 }
 
 // ==================== Tests ====================
