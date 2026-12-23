@@ -18,13 +18,11 @@ export function DockerWindow() {
   const fetchDistros = useDistroStore((s) => s.fetchDistros);
 
   // This window does not render App, so keep its distro list fresh itself:
-  // poll quietly and refresh immediately when WSL state changes.
+  // keep polling and applying `distro-state-changed` even while it is not
+  // focused, otherwise a card click for a newly started distro arrives before
+  // the list catches up.
   useEffect(() => {
-    const refresh = () => {
-      // Hidden or unfocused windows stay quiet; focus/visibility brings them current.
-      if (document.hidden || !document.hasFocus()) return;
-      void fetchDistros(true);
-    };
+    const refresh = () => void fetchDistros(true);
     refresh();
     const timer = window.setInterval(refresh, 5000);
     window.addEventListener("focus", refresh);
@@ -50,17 +48,20 @@ export function DockerWindow() {
 
     const selectForCard = async (target: string) => {
       if (disposed) return;
+
+      // Every request — including one for the distro already shown — takes a
+      // new sequence number so it can cancel older pending selections.
+      const seq = ++selectionSeq;
+
       // Already showing this distro: the main window only wants to raise us.
       if (useDockerStore.getState().distro === target) return;
 
-      const seq = ++selectionSeq;
-      // While this window was unfocused its distro list can lag behind the
-      // main window. Refresh it first, otherwise DockerPage validates the new
-      // distro against stale data and falls back to another running distro.
+      // Refresh the list first so the selection is applied against current
+      // state (covers a distro started moments ago in the main window).
       try {
         await useDistroStore.getState().fetchDistros(true);
       } catch {
-        // Select anyway; DockerPage will pick a running distro if needed.
+        // Select anyway; DockerPage shows the distro state it has.
       }
       if (disposed || seq !== selectionSeq) return;
       if (useDockerStore.getState().distro === target) return;
