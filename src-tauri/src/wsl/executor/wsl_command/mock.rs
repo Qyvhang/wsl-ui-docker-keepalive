@@ -825,6 +825,43 @@ Default Version: 2
         })
     }
 
+    fn exec_program(
+        &self,
+        distro: &str,
+        id: Option<&str>,
+        program: &str,
+        args: &[&str],
+    ) -> Result<CommandOutput, WslError> {
+        debug!(
+            "Mock: exec_program distro='{}' id={:?} program='{}' args={:?}",
+            distro, id, program, args
+        );
+        self.simulate_delay(80);
+
+        let state = self.state.lock().unwrap();
+        if !state.distributions.iter().any(|d| d.name == distro) {
+            return Ok(CommandOutput {
+                stdout: String::new(),
+                stderr: "There is no distribution with the supplied name.\n".to_string(),
+                success: false,
+            });
+        }
+
+        if program == "docker" && args.first() == Some(&"info") {
+            return Ok(CommandOutput {
+                stdout: r#"{"ServerVersion":"27.5.1"}"#.to_string(),
+                stderr: String::new(),
+                success: true,
+            });
+        }
+
+        Ok(CommandOutput {
+            stdout: String::new(),
+            stderr: format!("{}: not available in mock mode\n", program),
+            success: false,
+        })
+    }
+
     fn exec_with_timeout(&self, distro: &str, id: Option<&str>, command: &str, _timeout_secs: u64) -> Result<CommandOutput, WslError> {
         // Just delegate to exec for mock - timeout doesn't matter in tests
         self.exec(distro, id, command)

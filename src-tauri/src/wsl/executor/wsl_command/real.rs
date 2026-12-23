@@ -545,6 +545,28 @@ impl WslCommandExecutor for RealWslExecutor {
         }
     }
 
+    fn exec_program(
+        &self,
+        distro: &str,
+        id: Option<&str>,
+        program: &str,
+        args: &[&str],
+    ) -> Result<CommandOutput, WslError> {
+        // Build the argv without a shell: wsl.exe -d <distro> -- <program> <args...>
+        match id.filter(|_| supports_distribution_id()) {
+            Some(guid) => {
+                let mut argv: Vec<&str> = vec!["--distribution-id", guid, "--", program];
+                argv.extend_from_slice(args);
+                self.execute(&argv)
+            }
+            None => {
+                let mut argv: Vec<&str> = vec!["-d", distro, "--", program];
+                argv.extend_from_slice(args);
+                self.execute(&argv)
+            }
+        }
+    }
+
     fn exec_with_timeout(&self, distro: &str, id: Option<&str>, command: &str, timeout_secs: u64) -> Result<CommandOutput, WslError> {
         let timeout = Duration::from_secs(timeout_secs);
         // Use --distribution-id if available and supported for more reliable identification
