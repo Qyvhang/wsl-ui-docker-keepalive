@@ -552,15 +552,18 @@ impl WslCommandExecutor for RealWslExecutor {
         program: &str,
         args: &[&str],
     ) -> Result<CommandOutput, WslError> {
-        // Build the argv without a shell: wsl.exe -d <distro> -- <program> <args...>
+        // `-e` / `--exec` skips the distro's default shell. Note that `--` does
+        // NOT: `wsl -d X -- echo 'A;B'` runs `echo` through bash and splits on
+        // the semicolon. Every argument is passed as its own argv element.
+        // execute() applies the configured default timeout.
         match id.filter(|_| supports_distribution_id()) {
             Some(guid) => {
-                let mut argv: Vec<&str> = vec!["--distribution-id", guid, "--", program];
+                let mut argv: Vec<&str> = vec!["--distribution-id", guid, "--exec", program];
                 argv.extend_from_slice(args);
                 self.execute(&argv)
             }
             None => {
-                let mut argv: Vec<&str> = vec!["-d", distro, "--", program];
+                let mut argv: Vec<&str> = vec!["-d", distro, "--exec", program];
                 argv.extend_from_slice(args);
                 self.execute(&argv)
             }

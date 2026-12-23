@@ -21,6 +21,9 @@ use crate::wsl::WslError;
 
 const DEFAULT_LOG_TAIL: usize = 200;
 const MAX_LOG_TAIL: usize = 10_000;
+/// Upper bound for each captured stream, so a chatty container cannot send an
+/// unbounded payload over IPC.
+const MAX_LOG_BYTES: usize = 2 * 1024 * 1024;
 
 // ==================== Types ====================
 
@@ -190,13 +193,15 @@ fn validate_ref(value: &str, what: &str) -> Result<(), DockerError> {
 
 /// Image references (IDs, tags, registry paths, digests) contain characters
 /// such as `:`, `/` and `@`, so they cannot use the strict container/volume
-/// charset. Arguments are passed as argv (no shell), so the remaining rule is:
-/// non-empty, bounded, no leading option, no whitespace or control characters.
+/// charset. Arguments are passed to `wsl --exec docker` as argv (no shell), and
+/// the whitelist below still only allows Docker reference characters.
 fn validate_image_ref(value: &str) -> Result<(), DockerError> {
     let valid = !value.is_empty()
         && value.len() <= 512
         && !value.starts_with('-')
-        && value.chars().all(|c| !c.is_whitespace() && !c.is_control());
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | ':' | '/' | '@'));
     if !valid {
         return Err(DockerError::new(
             DockerErrorKind::InvalidArgument,
@@ -523,9 +528,24 @@ pub fn container_logs(
         &["logs", "--timestamps", "--tail", &tail_arg, container],
     )?;
     Ok(DockerLogs {
-        stdout: output.stdout,
-        stderr: output.stderr,
+        stdout: truncate_stream(output.stdout),
+        stderr: truncate_stream(output.stderr),
     })
+}
+
+/// Keep the first `MAX_LOG_BYTES` bytes on a char boundary and say when the
+/// stream was cut off.
+fn truncate_stream(mut value: String) -> String {
+    if value.len() <= MAX_LOG_BYTES {
+        return value;
+    }
+    let mut end = MAX_LOG_BYTES;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value.truncate(end);
+    value.push_str("\n… (truncated)\n");
+    value
 }
 
 // ==================== Images ====================
@@ -906,6 +926,21 @@ mod tests {
         assert!(validate_image_ref("--force").is_err());
         assert!(validate_image_ref("image name").is_err());
         assert!(validate_image_ref("").is_err());
+        assert!(validate_image_ref("nginx;reboot").is_err());
+        assert!(validate_image_ref("$(id)").is_err());
+        assert!(validate_image_ref("nginx`id`").is_err());
+    }
+
+    #[test]
+    fn truncate_stream_caps_output_on_a_char_boundary() {
+        let short = String::from("ok");
+        assert_eq!(truncate_stream(short), "ok");
+
+        let long = "a".repeat(MAX_LOG_BYTES + 5);
+        let truncated = truncate_stream(long);
+        assert!(truncated.starts_with(&"a".repeat(16)));
+        assert!(truncated.ends_with("… (truncated)\n"));
+        assert!(truncated.len() <= MAX_LOG_BYTES + 32);
     }
 
     #[test]
