@@ -104,6 +104,11 @@
     "tail": "Lines",
     "empty": "No log output."
   },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Start {{distro}} first, then open its Docker containers.",
+    "unavailableTitle": "Docker is not available in {{distro}}"
+  },
   "prune": {
     "imagesDone": "Dangling images pruned",
     "volumesDone": "Unused volumes pruned",

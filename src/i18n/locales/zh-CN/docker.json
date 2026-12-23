@@ -104,6 +104,11 @@
     "tail": "行数",
     "empty": "没有日志输出。"
   },
+  "card": {
+    "button": "Docker",
+    "notRunning": "请先启动 {{distro}}，再打开它的 Docker 容器。",
+    "unavailableTitle": "{{distro}} 中无法使用 Docker"
+  },
   "prune": {
     "imagesDone": "已清理悬空镜像",
     "volumesDone": "已清理未使用数据卷",

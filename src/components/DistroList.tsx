@@ -9,7 +9,7 @@ import { INSTALL_SOURCE_COLORS, INSTALL_SOURCE_NAMES } from "../types/distributi
 
 type StatusFilter = "all" | "online" | "offline";
 
-export function DistroList() {
+export function DistroList({ onOpenDocker }: { onOpenDocker?: (distro: string) => void }) {
   const { t } = useTranslation("dashboard");
   const { distributions, isLoading } = useDistroStore();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -315,7 +315,12 @@ export function DistroList() {
       ) : (
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {sortedDistributions.map((distro, index) => (
-            <DistroCard key={distro.name} distro={distro} index={index} />
+            <DistroCard
+              key={distro.name}
+              distro={distro}
+              index={index}
+              onOpenDocker={onOpenDocker}
+            />
           ))}
         </div>
       )}

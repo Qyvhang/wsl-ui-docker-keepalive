@@ -5,7 +5,7 @@
  * labels, status dots and the same button/modal primitives.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useDistroStore } from "../store/distroStore";
@@ -157,25 +157,17 @@ export function DockerPage({ onBack }: DockerPageProps) {
     void fetchDistros(true);
   }, [fetchDistros]);
 
-  // Refresh on entry so revisiting the page always reflects the current engine
-  // state, even when the previously selected distro is still available.
-  const initialCheckDone = useRef(false);
+  // Keep the selected distro valid as WSL distros start/stop. The card opens
+  // this page after selecting its distro, so no extra refresh is needed here.
   useEffect(() => {
     if (runningDistros.length === 0) {
-      // While the distro list is still loading, keep the remembered selection.
       if (!distroListLoading && distro) selectDistro(null);
       return;
     }
     if (!distro || !runningDistros.includes(distro)) {
-      initialCheckDone.current = true;
       selectDistro(runningDistros[0]);
-      return;
     }
-    if (!initialCheckDone.current) {
-      initialCheckDone.current = true;
-      void refresh();
-    }
-  }, [distroListLoading, runningDistros, distro, selectDistro, refresh]);
+  }, [distroListLoading, runningDistros, distro, selectDistro]);
 
   // A dialog opened against the previous distro must not stay open after the
   // selection changes; the resources it names belong to another engine.

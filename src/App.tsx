@@ -8,6 +8,7 @@ import { useSettingsStore } from "./store/settingsStore";
 import { useNotificationStore } from "./store/notificationStore";
 import { usePreflightStore } from "./store/preflightStore";
 import { useActionsStore } from "./store/actionsStore";
+import { useDockerStore } from "./store/dockerStore";
 import { usePolling } from "./hooks/usePolling";
 import { useReviewPrompt } from "./hooks/useReviewPrompt";
 import { Header } from "./components/Header";
@@ -43,6 +44,11 @@ function App() {
   const [showCloseDialog, setShowCloseDialog] = useState(false);
   const [showTelemetryOptIn, setShowTelemetryOptIn] = useState(false);
   const telemetryTrackedRef = useRef(false);
+
+  const openDockerForDistro = useCallback((distro: string) => {
+    useDockerStore.getState().selectDistro(distro);
+    setCurrentPage("docker");
+  }, []);
   const {
     shouldShowPrompt: showReviewPrompt,
     handleReview,
@@ -278,7 +284,7 @@ function App() {
   return (
     <ErrorBoundary>
       <div className="flex flex-col h-screen">
-        <Header onOpenSettings={() => setCurrentPage("settings")} onOpenDocker={() => setCurrentPage("docker")} />
+        <Header onOpenSettings={() => setCurrentPage("settings")} />
         <main ref={mainContentRef} className="flex-1 overflow-auto px-6 pb-4">
           {/* WSL Preflight Banner - shows when WSL is not installed/configured */}
           <PreflightBanner />
@@ -320,7 +326,7 @@ function App() {
               onDismiss={() => removeNotification(notification.id)}
             />
           ))}
-          <DistroList />
+          <DistroList onOpenDocker={openDockerForDistro} />
         </main>
         <StatusBar />
 

@@ -6,7 +6,6 @@
     "sync": "同步",
     "shutdown": "关闭",
     "systemTerminal": "打开 WSL 系统终端",
-    "docker": "Docker 容器",
     "help": "帮助",
     "settings": "设置"
   },
