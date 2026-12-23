@@ -709,7 +709,12 @@ function ContainerCard({
       ? t("state.running")
       : kind === "paused"
         ? t("state.paused")
-        : container.state;
+        : container.state === "exited" ||
+            container.state === "created" ||
+            container.state === "restarting" ||
+            container.state === "dead"
+          ? t(`state.${container.state}` as string)
+          : container.state;
 
   const compose = container.composeProject
     ? `${container.composeProject}${container.composeService ? ` / ${container.composeService}` : ""}`
