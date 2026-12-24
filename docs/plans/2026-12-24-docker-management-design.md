@@ -226,10 +226,11 @@ Proposed design, which keeps the user's intent (the app can do privileged writes
   | --- | --- | --- |
   | `actions.json` | 14 | missing `manage.sparseEnable`, `manage.sparseDisable` |
   | `dialogs.json` | 14 | missing `diskMount.mountPointAutomaticHint` |
-  | `install.json` | 14 | missing `catalogLoadFailed`, `catalogRetryHint`, `customUrl.invalid`, `progress.installingWsl`, `progress.nativeInstallDetails`; plus an extra `progress.installingStore` the other locales do not have |
+  | `install.json` | 14 | missing `catalogLoadFailed`, `catalogRetryHint`, `customUrl.invalid`, `progress.installingWsl`, `progress.nativeInstallDetails`; and `progress.installingStore`, which all 14 still have but `en` dropped |
   | `settings.json` | 14 | missing `wslDistro.requiresRunning`, `wslDistro.startAndLoad`, `wslDistro.starting` |
 
-  Eleven keys missing and one extra in total, always in the same 14 locales — the signature of a key added to `en` only. The extra `progress.installingStore` matters more than the missing ones: a locale carrying a string no code asks for is dead text, so the drift PR removes it rather than only adding.
+  Eleven keys missing and one stale key, always in the same 14 locales — the signature of keys added or renamed in `en` only. Every one of them is referenced in code (`NewDistroDialog.tsx`, `QuickActionsMenu.tsx`, `DiskMountDialog.tsx`, `WslDistroSettings.tsx`), so with `fallbackLng: "en"` those 14 languages show a mixed-language UI at exactly the moments that matter: a catalog that failed to load, a native install in progress, a sparse-disk action. `progress.installingStore` is the leftover half of a rename, so the drift PR removes it rather than propagating it.
+- The drift above is worth its own small PR (roughly 11 keys × 14 locales plus one removal) that can land in parallel with PR-1; it needs no design discussion, and once it merges the parity test widens to all 11 namespaces instead of staying Docker-only.
 - Shell command blocks (`dockerSetup.ts`, compose templates) stay untranslated: they are commands, not prose, matching how Help → Docker already renders them.
 
 ## 10. Testing plan
