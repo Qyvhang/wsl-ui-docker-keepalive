@@ -351,7 +351,8 @@
     },
     "addEntry": "新增",
     "otherKeys": "另有 {{count}} 項設定維持原樣：{{keys}}",
-    "invalidJson": "這個檔案不是合法 JSON，請在 JSON 檢視中修正後再用表單編輯。"
+    "invalidJson": "這個檔案不是合法 JSON，請在 JSON 檢視中修正後再用表單編輯。",
+    "preservedLocked": "{{keys}} 的寫法本表單無法修改，請在 JSON 檢視中編輯。"
   },
   "disk": {
     "title": "Disk usage",

@@ -111,7 +111,9 @@ describe("DockerComposePanel editor", () => {
   });
 
   it("saves the edited file rather than a regenerated one", async () => {
-    const onSave = vi.fn(async () => true);
+    const onSave = vi.fn(
+      async (_distro: string, _project: string, _content: string, _legacy: boolean) => true,
+    );
     openPanel({ onSave });
     fireEvent.click(screen.getByTestId("docker-compose-new"));
     fireEvent.change(screen.getByTestId("docker-compose-project"), { target: { value: "blog" } });

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { StringListField, appendList } from "./ListField";
 
@@ -51,5 +52,32 @@ describe("StringListField", () => {
     const onChange = vi.fn();
     render(field([], onChange));
     expect(screen.getByTestId("docker-list-dns-add")).toBeDisabled();
+  });
+
+  it("keeps focus in the row being typed", () => {
+    // The rows used to be keyed by their own value, so the first keystroke changed the
+    // key, React rebuilt the row, and the caret was lost after every character. This
+    // harness re-renders with the new value the way a real parent does.
+    function Harness() {
+      const [values, setValues] = useState(["1.1.1.1"]);
+      return (
+        <StringListField
+          name="dns"
+          label="DNS"
+          values={values}
+          placeholder="223.5.5.5"
+          addLabel="Add"
+          removeLabel="Remove"
+          disabled={false}
+          onChange={setValues}
+        />
+      );
+    }
+    render(<Harness />);
+    const input = screen.getByTestId("docker-list-dns-value-0");
+    input.focus();
+    fireEvent.change(input, { target: { value: "1.0.0.1" } });
+    expect(document.activeElement).toBe(input);
+    expect((input as HTMLInputElement).value).toBe("1.0.0.1");
   });
 });

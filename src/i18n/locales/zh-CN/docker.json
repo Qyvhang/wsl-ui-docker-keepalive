@@ -351,7 +351,8 @@
     },
     "addEntry": "添加",
     "otherKeys": "另有 {{count}} 项设置按原样保留：{{keys}}",
-    "invalidJson": "这个文件不是合法 JSON，请在 JSON 视图中修正后再用表单编辑。"
+    "invalidJson": "这个文件不是合法 JSON，请在 JSON 视图中修正后再用表单编辑。",
+    "preservedLocked": "{{keys}} 的写法本表单无法修改，请在 JSON 视图中编辑。"
   },
   "disk": {
     "title": "磁盘占用",

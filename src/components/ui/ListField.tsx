@@ -47,7 +47,10 @@ export function StringListField({
     <div className="space-y-1.5" data-testid={`docker-list-${name}`}>
       <p className="text-[11px] font-mono uppercase tracking-wider text-theme-text-muted">{label}</p>
       {values.map((value, index) => (
-        <div key={`${value}-${index}`} className="flex items-center gap-2">
+        // Keyed by position, not by value: keying on the text means the first keystroke
+        // changes the key, React replaces the row, and the input the user is typing in
+        // loses focus after every character.
+        <div key={index} className="flex items-center gap-2">
           <Input
             size="sm"
             className="flex-1"

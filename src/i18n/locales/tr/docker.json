@@ -351,7 +351,8 @@
     },
     "addEntry": "Ekle",
     "otherKeys": "{{count}} diğer ayar olduğu gibi korunuyor: {{keys}}",
-    "invalidJson": "Bu geçerli bir JSON değil. JSON görünümünde düzeltin."
+    "invalidJson": "Bu geçerli bir JSON değil. JSON görünümünde düzeltin.",
+    "preservedLocked": "{{keys}} bu formun değiştiremeyeceği bir biçimde yazılmış. JSON görünümünde düzenleyin."
   },
   "disk": {
     "title": "Disk usage",

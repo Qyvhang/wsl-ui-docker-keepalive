@@ -351,7 +351,8 @@
     },
     "addEntry": "추가",
     "otherKeys": "다른 설정 {{count}}개는 그대로 유지됩니다: {{keys}}",
-    "invalidJson": "이 파일은 유효한 JSON이 아닙니다. JSON 뷰에서 수정하세요."
+    "invalidJson": "이 파일은 유효한 JSON이 아닙니다. JSON 뷰에서 수정하세요.",
+    "preservedLocked": "{{keys}}는 이 폼이 변경할 수 없는 형태입니다. JSON 뷰에서 편집하세요."
   },
   "disk": {
     "title": "Disk usage",

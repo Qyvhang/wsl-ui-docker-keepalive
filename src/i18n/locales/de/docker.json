@@ -351,7 +351,8 @@
     },
     "addEntry": "Hinzufügen",
     "otherKeys": "{{count}} weitere Einstellung bleibt unverändert: {{keys}}",
-    "invalidJson": "Diese Datei ist kein gültiges JSON. Korrigieren Sie sie in der JSON-Ansicht."
+    "invalidJson": "Diese Datei ist kein gültiges JSON. Korrigieren Sie sie in der JSON-Ansicht.",
+    "preservedLocked": "{{keys}} hat eine Form, die dieses Formular nicht ändern kann. Bitte im JSON-Bereich bearbeiten."
   },
   "disk": {
     "title": "Disk usage",

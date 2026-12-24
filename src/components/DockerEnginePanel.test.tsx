@@ -79,6 +79,62 @@ describe("DockerEnginePanel form view", () => {
     expect(await screen.findByText(/not valid JSON/)).toBeInTheDocument();
     expect(screen.getByTestId("docker-engine-config-editor")).toBeInTheDocument();
   });
+
+  it("carries an edit made in the JSON view into the form", async () => {
+    // The form is built from its parsed model. Editing the text updated the text and the
+    // parent's copy but not that model, so switching back to the form showed the file as
+    // it was before the edit — and the next field change saved that stale model, which
+    // silently threw the JSON edit away.
+    vi.mocked(dockerService.engineConfigGet).mockResolvedValue('{"data-root":"/var/lib/docker"}\n');
+    vi.mocked(dockerService.engineConfigSave).mockResolvedValue(undefined);
+    render(<DockerEnginePanel distro="Ubuntu" containers={[]} busy={false} />);
+
+    fireEvent.change(await editor(), {
+      target: { value: '{"data-root":"/srv/docker","dns":["1.1.1.1"]}' },
+    });
+    fireEvent.click(screen.getByTestId("docker-engine-mode-form"));
+
+    expect(screen.getByLabelText("Data root")).toHaveValue("/srv/docker");
+    expect(screen.getByDisplayValue("1.1.1.1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("docker-engine-config-save"));
+    await waitFor(() => expect(dockerService.engineConfigSave).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(vi.mocked(dockerService.engineConfigSave).mock.calls[0][1])).toEqual({
+      "data-root": "/srv/docker",
+      dns: ["1.1.1.1"],
+    });
+  });
+
+  it("keeps the text view when the edited JSON no longer parses", async () => {
+    vi.mocked(dockerService.engineConfigGet).mockResolvedValue('{"data-root":"/var/lib/docker"}\n');
+    render(<DockerEnginePanel distro="Ubuntu" containers={[]} busy={false} />);
+
+    fireEvent.change(await editor(), { target: { value: '{"data-root": ' } });
+
+    // The form is not shown for a file it cannot read back: no tabs, no fields, just the
+    // message and the text — otherwise the fields would be built from the last good parse.
+    expect(await screen.findByText(/not valid JSON/)).toBeInTheDocument();
+    expect(screen.queryByTestId("docker-engine-mode-form")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Data root")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("docker-engine-config-editor"), {
+      target: { value: '{"data-root":"/srv/docker"}' },
+    });
+    expect(await screen.findByTestId("docker-engine-mode-form")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("docker-engine-mode-form"));
+    expect(screen.getByLabelText("Data root")).toHaveValue("/srv/docker");
+  });
+
+  it("will not offer to edit a value it cannot model", async () => {
+    // `"dns": 5` is kept verbatim, so the list beside it could only ever ignore what was
+    // typed into it — a save that reported success without doing the repair.
+    vi.mocked(dockerService.engineConfigGet).mockResolvedValue('{"dns": 5}\n');
+    render(<DockerEnginePanel distro="Ubuntu" containers={[]} busy={false} />);
+
+    expect(await screen.findByTestId("docker-engine-preserved")).toHaveTextContent("dns");
+    expect(screen.getByTestId("docker-list-dns-draft")).toBeDisabled();
+    expect(screen.getByTestId("docker-list-dns-add")).toBeDisabled();
+  });
 });
 
 describe("DockerEnginePanel distribution switch", () => {

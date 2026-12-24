@@ -66,6 +66,23 @@ function EngineConfigEditor({
   const patch = (fields: Partial<typeof model.fields>) =>
     commit({ ...model, fields: { ...model.fields, ...fields } });
 
+  /**
+   * Text edited in the JSON view has to re-parse immediately. The sync effect cannot do
+   * it: it skips the change when `value === text`, which is exactly the state after this
+   * component has written both — so the form kept rendering the file as it was *before*
+   * the JSON edit, and the next form change serialised that stale model over it.
+   */
+  const changeText = (next: string) => {
+    setText(next);
+    setModel(parseDaemonConfig(next));
+    onChange(next);
+  };
+
+  // A value the file holds in a shape the form cannot model stays in the file verbatim.
+  // Its control is therefore read-only: leaving it editable and then ignoring what was
+  // typed is how a repair reported success without repairing anything.
+  const locked = (key: string) => disabled || model.preserved.includes(key);
+
   const otherKeys = [...Object.keys(model.other), ...model.preserved].filter(
     (key) => !model.knownPresent.includes(key) || model.preserved.includes(key),
   );
@@ -79,9 +96,9 @@ function EngineConfigEditor({
         <textarea
           className="min-h-[30vh] w-full resize-y rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] leading-relaxed text-theme-text-secondary focus:outline-none focus:border-theme-border-accent"
           spellCheck={false}
-          value={value}
+          value={text}
           disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => changeText(event.target.value)}
           data-testid="docker-engine-config-editor"
         />
       </div>
@@ -116,6 +133,12 @@ function EngineConfigEditor({
         )}
       </div>
 
+      {model.preserved.length > 0 && (
+        <p className="text-[11px] text-theme-text-muted" data-testid="docker-engine-preserved">
+          {t("engineConfig.preservedLocked", { keys: model.preserved.join(", ") })}
+        </p>
+      )}
+
       {notice && (
         <p className="text-[11px] text-theme-text-muted" role="status" data-testid="docker-engine-preset-notice">
           {notice}
@@ -128,10 +151,7 @@ function EngineConfigEditor({
           spellCheck={false}
           value={text}
           disabled={disabled}
-          onChange={(event) => {
-            setText(event.target.value);
-            onChange(event.target.value);
-          }}
+          onChange={(event) => changeText(event.target.value)}
           data-testid="docker-engine-config-editor"
         />
       ) : (
@@ -142,7 +162,7 @@ function EngineConfigEditor({
 
             values={model.fields.registryMirrors}
             placeholder="https://…"
-            disabled={disabled}
+            disabled={locked("registry-mirrors")}
             addLabel={t("engineConfig.addEntry")}
             removeLabel={t("create.removeRow")}
             onChange={(registryMirrors) => patch({ registryMirrors })}
@@ -153,7 +173,7 @@ function EngineConfigEditor({
 
             values={model.fields.insecureRegistries}
             placeholder="registry:5000"
-            disabled={disabled}
+            disabled={locked("insecure-registries")}
             addLabel={t("engineConfig.addEntry")}
             removeLabel={t("create.removeRow")}
             onChange={(insecureRegistries) => patch({ insecureRegistries })}
@@ -164,7 +184,7 @@ function EngineConfigEditor({
 
             values={model.fields.dns}
             placeholder="223.5.5.5"
-            disabled={disabled}
+            disabled={locked("dns")}
             addLabel={t("engineConfig.addEntry")}
             removeLabel={t("create.removeRow")}
             onChange={(dns) => patch({ dns })}
@@ -174,7 +194,7 @@ function EngineConfigEditor({
               size="sm"
               label={t("engineConfig.field.logDriver")}
               value={model.fields.logDriver}
-              disabled={disabled}
+              disabled={locked("log-driver")}
               placeholder="json-file"
               onChange={(event) => patch({ logDriver: event.target.value })}
             />
@@ -182,7 +202,7 @@ function EngineConfigEditor({
               size="sm"
               label={t("engineConfig.field.liveRestore")}
               value={model.fields.liveRestore}
-              disabled={disabled}
+              disabled={locked("live-restore")}
               onChange={(event) =>
                 patch({ liveRestore: event.target.value as "unset" | "on" | "off" })
               }
@@ -196,7 +216,7 @@ function EngineConfigEditor({
               size="sm"
               label={t("engineConfig.field.logMaxSize")}
               value={model.fields.logMaxSize}
-              disabled={disabled}
+              disabled={locked("log-opts")}
               placeholder="10m"
               onChange={(event) => patch({ logMaxSize: event.target.value })}
             />
@@ -204,7 +224,7 @@ function EngineConfigEditor({
               size="sm"
               label={t("engineConfig.field.logMaxFile")}
               value={model.fields.logMaxFile}
-              disabled={disabled}
+              disabled={locked("log-opts")}
               placeholder="3"
               onChange={(event) => patch({ logMaxFile: event.target.value })}
             />
@@ -213,7 +233,7 @@ function EngineConfigEditor({
               className="sm:col-span-2"
               label={t("engineConfig.field.dataRoot")}
               value={model.fields.dataRoot}
-              disabled={disabled}
+              disabled={locked("data-root")}
               placeholder="/var/lib/docker"
               onChange={(event) => patch({ dataRoot: event.target.value })}
             />

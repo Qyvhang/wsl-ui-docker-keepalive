@@ -351,7 +351,8 @@
     },
     "addEntry": "Ajouter",
     "otherKeys": "{{count}} autre(s) réglage(s) conservé(s) tel quel : {{keys}}",
-    "invalidJson": "Ce fichier n'est pas un JSON valide. Corrigez-le dans la vue JSON."
+    "invalidJson": "Ce fichier n'est pas un JSON valide. Corrigez-le dans la vue JSON.",
+    "preservedLocked": "{{keys}} est écrit dans une forme que ce formulaire ne peut pas modifier. Éditez-le dans la vue JSON."
   },
   "disk": {
     "title": "Disk usage",

@@ -351,7 +351,8 @@
     },
     "addEntry": "إضافة",
     "otherKeys": "تبقى {{count}} إعدادات أخرى كما هي: {{keys}}",
-    "invalidJson": "هذا الملف ليس JSON صالحًا. أصلحه في عرض JSON."
+    "invalidJson": "هذا الملف ليس JSON صالحًا. أصلحه في عرض JSON.",
+    "preservedLocked": "{{keys}} مكتوب بصيغة لا يستطيع هذا النموذج تغييرها. حرره في عرض JSON."
   },
   "disk": {
     "title": "Disk usage",
