@@ -276,7 +276,34 @@
     "deleteTitle": "删除编排",
     "deleteMessage": "停止编排 \"{{project}}\" 并删除它的 Compose 文件？容器和网络会被移除，命名卷保留。",
     "savedOnly": "已保存，尚未启动",
-    "templateNote": "模板端口仅发布到 127.0.0.1，密码为占位值；正式使用前请同时修改。"
+    "templateNote": "模板端口仅发布到 127.0.0.1，密码为占位值；正式使用前请同时修改。",
+    "mode": {
+      "form": "表单",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} 行",
+    "formHelp": "只修改这里显示的字段。注释、键的顺序以及表单没有列出的内容（build、deploy、healthcheck、depends_on）都会原样保留。",
+    "formInvalid": "这个文件不是有效的 YAML，无法用表单显示。请在 YAML 视图中修正。",
+    "formNotAMapping": "这个文件不是 Compose 映射，无法用表单显示。请在 YAML 视图中修正。",
+    "formYamlOnly": "原样保留：{{keys}}",
+    "formConflicts": "{{keys}} 的写法表单无法编辑，请在 YAML 视图中修改。",
+    "formEmpty": "这个文件里还没有服务。可在下方添加，或在 YAML 视图中直接编写。",
+    "composeProjectName": "Compose 项目名",
+    "composeProjectHint": "可选，会写入文件中的 `name:`。保存编排文件的目录名保持不变。",
+    "addService": "添加服务",
+    "addServiceHeading": "添加服务",
+    "serviceNameHint": "以字母或数字开头，之后可用字母、数字、点、短横和下划线。",
+    "removeService": "删除服务",
+    "addVolume": "添加数据卷",
+    "field": {
+      "service": "服务",
+      "command": "命令",
+      "source": "数据卷名或路径",
+      "variable": "变量",
+      "value": "值",
+      "volumeNames": "命名数据卷",
+      "networkNames": "已定义网络"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  appendList,
-  emptyModel,
-  parseDaemonConfig,
-  serializeDaemonConfig,
-} from "./daemonFields";
+import { emptyModel, parseDaemonConfig, serializeDaemonConfig } from "./daemonFields";
 
 const read = (text: string) => JSON.parse(text) as Record<string, unknown>;
 
@@ -80,18 +75,5 @@ describe("serializeDaemonConfig", () => {
 
   it("produces an empty object for an empty model", () => {
     expect(serializeDaemonConfig(emptyModel())).toBe("{}\n");
-  });
-});
-
-describe("appendList", () => {
-  it("adds without replacing, which is what the preset buttons got wrong", () => {
-    const current = ["https://docker.mirror.cn"];
-    // Applying "镜像加速" used to assign a placeholder over the user's real mirror.
-    expect(appendList(current, "https://new.example")).toEqual([
-      "https://docker.mirror.cn",
-      "https://new.example",
-    ]);
-    expect(appendList(current, "  ")).toBe(current);
-    expect(appendList(current, "https://docker.mirror.cn")).toBe(current);
   });
 });

@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "Zapisano, jeszcze nie uruchomiono",
-    "templateNote": "Porty szablonu publikują tylko na 127.0.0.1 i mają hasła zastępcze; zmień oba przed realnym użyciem."
+    "templateNote": "Porty szablonu publikują tylko na 127.0.0.1 i mają hasła zastępcze; zmień oba przed realnym użyciem.",
+    "mode": {
+      "form": "Formularz",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} linii",
+    "formHelp": "Zmieniane są tylko pola pokazane tutaj. Komentarze, kolejność kluczy i wszystko, czego ten formularz nie wyświetla - build, deploy, healthcheck, depends_on - pozostają bez zmian.",
+    "formInvalid": "Ten plik nie jest poprawnym YAML, więc nie można pokazać go jako formularza. Popraw go w widoku YAML.",
+    "formNotAMapping": "Ten plik nie jest mapą Compose, więc nie można pokazać go jako formularza. Popraw go w widoku YAML.",
+    "formYamlOnly": "zachowane jak zapisano: {{keys}}",
+    "formConflicts": "{{keys}} ma postać, której ten formularz nie edytuje. Użyj widoku YAML.",
+    "formEmpty": "Ten plik nie ma jeszcze usług. Dodaj poniżej albo napisz plik w widoku YAML.",
+    "composeProjectName": "Nazwa projektu Compose",
+    "composeProjectHint": "Opcjonalnie. Zapisuje `name:` w pliku. Folder stacka zachowuje własną nazwę.",
+    "addService": "Dodaj usługę",
+    "addServiceHeading": "Dodaj usługę",
+    "serviceNameHint": "Zaczyna się literą lub cyfrą; potem litery, cyfry, kropka, myślnik lub podkreślenie.",
+    "removeService": "Usuń usługę",
+    "addVolume": "Dodaj wolumen",
+    "field": {
+      "service": "Usługa",
+      "command": "Polecenie",
+      "source": "Nazwa wolumenu lub ścieżka",
+      "variable": "Zmienna",
+      "value": "Wartość",
+      "volumeNames": "Wolumeny nazwane",
+      "networkNames": "Zdefiniowane sieci"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

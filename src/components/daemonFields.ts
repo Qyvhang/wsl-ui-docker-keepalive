@@ -234,14 +234,3 @@ export function serializeDaemonConfig(model: DaemonModel): string {
 
   return `${JSON.stringify(out, null, 2)}\n`;
 }
-
-/**
- * Add a value to a list field without touching what is already there. This is what
- * the old preset buttons should have done: they assigned a placeholder over the
- * user's real values.
- */
-export function appendList(list: string[], value: string): string[] {
-  const item = value.trim();
-  if (!item || list.includes(item)) return list;
-  return [...list, item];
-}

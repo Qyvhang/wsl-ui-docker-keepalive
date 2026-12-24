@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "सहेजा गया, अभी शुरू नहीं हुआ",
-    "templateNote": "टेम्पलेट पोर्ट केवल 127.0.0.1 पर प्रकाशित करते हैं और प्लेसहोल्डर पासवर्ड उपयोग करते हैं; वास्तविक उपयोग से पहले दोनों बदलें।"
+    "templateNote": "टेम्पलेट पोर्ट केवल 127.0.0.1 पर प्रकाशित करते हैं और प्लेसहोल्डर पासवर्ड उपयोग करते हैं; वास्तविक उपयोग से पहले दोनों बदलें।",
+    "mode": {
+      "form": "फ़ॉर्म",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} पंक्तियाँ",
+    "formHelp": "यहाँ दिखने वाले फ़ील्ड ही बदलते हैं। टिप्पणियाँ, कुंजियों का क्रम और जो कुछ इस फ़ॉर्म में सूचीबद्ध नहीं है - build, deploy, healthcheck, depends_on - जैसे के तैसे रहते हैं।",
+    "formInvalid": "यह फ़ाइल मान्य YAML नहीं है, इसलिए इसे फ़ॉर्म के रूप में नहीं दिखाया जा सकता। YAML दृश्य में इसे ठीक करें।",
+    "formNotAMapping": "यह फ़ाइल Compose mapping नहीं है, इसलिए इसे फ़ॉर्म के रूप में नहीं दिखाया जा सकता। YAML दृश्य में ठीक करें।",
+    "formYamlOnly": "जैसे लिखे थे वैसे: {{keys}}",
+    "formConflicts": "{{keys}} उस रूप में लिखा है जिसे यह फ़ॉर्म संपादित नहीं कर सकता। बदलने के लिए YAML दृश्य उपयोग करें।",
+    "formEmpty": "इस फ़ाइल में अभी कोई सेवा नहीं है। नीचे जोड़ें या YAML दृश्य में फ़ाइल लिखें।",
+    "composeProjectName": "Compose परियोजना नाम",
+    "composeProjectHint": "वैकल्पिक। फ़ाइल में `name:` लिखा जाता है। स्टैक का फ़ोल्डर अपना नाम रखता है।",
+    "addService": "सेवा जोड़ें",
+    "addServiceHeading": "एक सेवा जोड़ें",
+    "serviceNameHint": "अक्षर या अंक से शुरू; फिर अक्षर, अंक, बिंदु, डैश या अंडरस्कोर।",
+    "removeService": "सेवा हटाएँ",
+    "addVolume": "वॉल्यूम जोड़ें",
+    "field": {
+      "service": "सेवा",
+      "command": "कमांड",
+      "source": "वॉल्यूम नाम या पथ",
+      "variable": "वेरिएबल",
+      "value": "मान",
+      "volumeNames": "नामित वॉल्यूम",
+      "networkNames": "परिभाषित नेटवर्क"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

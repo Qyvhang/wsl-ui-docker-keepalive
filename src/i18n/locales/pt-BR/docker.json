@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "Salvo, ainda não iniciado",
-    "templateNote": "As portas do modelo publicam apenas em 127.0.0.1 e usam senhas provisórias; altere as duas antes do uso real."
+    "templateNote": "As portas do modelo publicam apenas em 127.0.0.1 e usam senhas provisórias; altere as duas antes do uso real.",
+    "mode": {
+      "form": "Formulário",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} linhas",
+    "formHelp": "Apenas os campos exibidos aqui são alterados. Comentários, ordem das chaves e tudo que este formulário não lista - build, deploy, healthcheck, depends_on - permanecem como escritos.",
+    "formInvalid": "Este arquivo não é YAML válido, então não pode ser exibido como formulário. Corrija na aba YAML.",
+    "formNotAMapping": "Este arquivo não é um mapeamento do Compose, então não pode ser exibido como formulário. Corrija na aba YAML.",
+    "formYamlOnly": "mantidos como escritos: {{keys}}",
+    "formConflicts": "{{keys}} está em um formato que este formulário não edita. Use a aba YAML.",
+    "formEmpty": "Nenhum serviço neste arquivo ainda. Adicione um abaixo ou escreva o arquivo na aba YAML.",
+    "composeProjectName": "Nome do projeto Compose",
+    "composeProjectHint": "Opcional. Grava `name:` no arquivo. A pasta da pilha mantém o próprio nome.",
+    "addService": "Adicionar serviço",
+    "addServiceHeading": "Adicionar um serviço",
+    "serviceNameHint": "Começa com letra ou dígito; depois letras, dígitos, ponto, hífen ou sublinhado.",
+    "removeService": "Remover serviço",
+    "addVolume": "Adicionar volume",
+    "field": {
+      "service": "Serviço",
+      "command": "Comando",
+      "source": "Nome do volume ou caminho",
+      "variable": "Variável",
+      "value": "Valor",
+      "volumeNames": "Volumes nomeados",
+      "networkNames": "Redes definidas"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

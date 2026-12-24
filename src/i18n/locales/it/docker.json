@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "Salvato, non ancora avviato",
-    "templateNote": "Le porte del modello pubblicano solo su 127.0.0.1 e usano password segnaposto; modificale entrambe prima dell'uso reale."
+    "templateNote": "Le porte del modello pubblicano solo su 127.0.0.1 e usano password segnaposto; modificale entrambe prima dell'uso reale.",
+    "mode": {
+      "form": "Modulo",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} righe",
+    "formHelp": "Vengono modificati solo i campi mostrati qui. Commenti, ordine delle chiavi e tutto ciò che questo modulo non elenca - build, deploy, healthcheck, depends_on - restano come scritti.",
+    "formInvalid": "Questo file non è YAML valido, quindi non può essere mostrato come modulo. Correggilo nella vista YAML.",
+    "formNotAMapping": "Questo file non è una mappa Compose, quindi non può essere mostrato come modulo. Correggilo nella vista YAML.",
+    "formYamlOnly": "conservati come scritti: {{keys}}",
+    "formConflicts": "{{keys}} è scritto in una forma che questo modulo non può modificare. Usa la vista YAML.",
+    "formEmpty": "Ancora nessun servizio in questo file. Aggiungine uno qui sotto o scrivilo nella vista YAML.",
+    "composeProjectName": "Nome progetto Compose",
+    "composeProjectHint": "Facoltativo. Scrive `name:` nel file. La cartella dello stack mantiene il proprio nome.",
+    "addService": "Aggiungi servizio",
+    "addServiceHeading": "Aggiungi un servizio",
+    "serviceNameHint": "Inizia con una lettera o una cifra; poi lettere, cifre, punto, trattino o underscore.",
+    "removeService": "Rimuovi servizio",
+    "addVolume": "Aggiungi volume",
+    "field": {
+      "service": "Servizio",
+      "command": "Comando",
+      "source": "Nome volume o percorso",
+      "variable": "Variabile",
+      "value": "Valore",
+      "volumeNames": "Volume con nome",
+      "networkNames": "Reti definite"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

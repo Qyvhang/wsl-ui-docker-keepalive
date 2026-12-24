@@ -164,6 +164,7 @@ Every running distribution has a **Docker** button on its card. It opens a separ
 - Live CPU/memory comes from a single long-running `docker stats` stream per distribution, active only while the Containers tab is shown, the window is visible and something is running.
 - If a single list cannot be read, the rest of the page still shows and a warning names the list that failed.
 - A Compose stack is the file `~/.wsl-ui/compose/<project>/docker-compose.yaml`. It is listed as soon as it is saved — captioned **Saved, not started yet** until it has containers — and **Save** validates a temporary copy with `docker compose config` before replacing the file, so a rejected edit cannot break a working stack.
+- The stack editor opens as a **form**: image, restart policy, command, port mappings, mounts, environment variables and networks for each service, plus the file's named volumes and networks. Only what you edit is rewritten, so your comments and everything the form does not list — `build`, `deploy`, `healthcheck`, `depends_on` — come back unchanged, and each service card names the fields it left alone. **YAML** beside it is the plain file editor; it is also what you get when the file does not parse, so a broken file is never edited through a view that misreads it.
 - New stacks come from built-in templates, whose published ports bind to `127.0.0.1` and whose passwords are placeholders. Reach a service from the LAN by editing the mapping deliberately, after changing the password.
 
 ### Requirements

@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "محفوظ، لم يُشغَّل بعد",
-    "templateNote": "منافذ القالب تنشر على 127.0.0.1 فقط وتستخدم كلمات مرور وهمية؛ غيّر الأمرين قبل الاستخدام الفعلي."
+    "templateNote": "منافذ القالب تنشر على 127.0.0.1 فقط وتستخدم كلمات مرور وهمية؛ غيّر الأمرين قبل الاستخدام الفعلي.",
+    "mode": {
+      "form": "نموذج",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} سطر",
+    "formHelp": "تتغير الحقول المعروضة هنا فقط. التعليقات وترتيب المفاتيح وكل ما لا يسرده هذا النموذج - build وdeploy وhealthcheck وdepends_on - تبقى كما كُتبت.",
+    "formInvalid": "هذا الملف ليس YAML صالحًا، لذلك لا يمكن عرضه كنموذج. أصلحه في عرض YAML.",
+    "formNotAMapping": "هذا الملف ليس تعيين Compose، لذلك لا يمكن عرضه كنموذج. أصلحه في عرض YAML.",
+    "formYamlOnly": "احتُفظ بها كما كُتبت: {{keys}}",
+    "formConflicts": "{{keys}} مكتوب بصيغة لا يستطيع هذا النموذج تحريرها. استخدم عرض YAML.",
+    "formEmpty": "لا توجد خدمات في هذا الملف بعد. أضف واحدة أدناه أو اكتب الملف في عرض YAML.",
+    "composeProjectName": "اسم مشروع Compose",
+    "composeProjectHint": "اختياري. يكتب `name:` في الملف. مجلد المكدس يحتفظ باسمه.",
+    "addService": "إضافة خدمة",
+    "addServiceHeading": "إضافة خدمة",
+    "serviceNameHint": "تبدأ بحرف أو رقم؛ ثم أحرف وأرقام ونقطة وشرطة وشرطة سفلية.",
+    "removeService": "إزالة الخدمة",
+    "addVolume": "إضافة حجم",
+    "field": {
+      "service": "الخدمة",
+      "command": "الأمر",
+      "source": "اسم الحجم أو المسار",
+      "variable": "المتغير",
+      "value": "القيمة",
+      "volumeNames": "الأحجام المسماة",
+      "networkNames": "الشبكات المعرفة"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

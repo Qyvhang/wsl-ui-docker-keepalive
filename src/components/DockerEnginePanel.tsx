@@ -18,81 +18,11 @@ import { Checkbox, Input, Select } from "./ui/Input";
 import { LoadingSpinner } from "./ui/States";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
-  appendList,
   parseDaemonConfig,
   serializeDaemonConfig,
 } from "./daemonFields";
-import { CloseIcon, RefreshIcon, TrashIcon, WarningIcon } from "./icons";
-
-/** One editable list inside daemon.json, with add/remove per entry. */
-function StringListField({
-  name,
-  label,
-  values,
-  placeholder,
-  onChange,
-  addLabel,
-  removeLabel,
-  disabled,
-}: {
-  name: string;
-  label: string;
-  values: string[];
-  placeholder: string;
-  onChange: (next: string[]) => void;
-  addLabel: string;
-  removeLabel: string;
-  disabled: boolean;
-}) {
-  const [draft, setDraft] = useState("");
-  return (
-    <div className="space-y-1.5" data-testid={`docker-daemon-list-${name}`}>
-      <p className="text-[11px] font-mono uppercase tracking-wider text-theme-text-muted">{label}</p>
-      {values.map((value, index) => (
-        <div key={`${value}-${index}`} className="flex items-center gap-2">
-          <Input
-            size="sm"
-            className="flex-1"
-            value={value}
-            disabled={disabled}
-            onChange={(event) =>
-              onChange(values.map((item, i) => (i === index ? event.target.value : item)))
-            }
-          />
-          <IconButton
-            icon={<TrashIcon size="sm" />}
-            label={removeLabel}
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            onClick={() => onChange(values.filter((_, i) => i !== index))}
-          />
-        </div>
-      ))}
-      <div className="flex items-center gap-2">
-        <Input
-          size="sm"
-          className="flex-1"
-          value={draft}
-          placeholder={placeholder}
-          disabled={disabled}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={disabled || !draft.trim()}
-          onClick={() => {
-            onChange(appendList(values, draft));
-            setDraft("");
-          }}
-        >
-          {addLabel}
-        </Button>
-      </div>
-    </div>
-  );
-}
+import { StringListField } from "./ui/ListField";
+import { CloseIcon, RefreshIcon, WarningIcon } from "./icons";
 
 /**
  * daemon.json editor. The form is the default because the raw textarea made a

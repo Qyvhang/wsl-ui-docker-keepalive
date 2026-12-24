@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "保存済み、未起動",
-    "templateNote": "テンプレートのポートは 127.0.0.1 のみを公開し、パスワードは仮の値です。実使用前にどちらも変更してください。"
+    "templateNote": "テンプレートのポートは 127.0.0.1 のみを公開し、パスワードは仮の値です。実使用前にどちらも変更してください。",
+    "mode": {
+      "form": "フォーム",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} 行",
+    "formHelp": "変更するのはここに表示されている項目だけです。コメント、キーの順序、このフォームが列挙していない項目（build、deploy、healthcheck、depends_on）は書かれたまま保持されます。",
+    "formInvalid": "このファイルは有効な YAML ではないため、フォーム表示できません。YAML ビューで修正してください。",
+    "formNotAMapping": "このファイルは Compose のマッピングではないため、フォーム表示できません。YAML ビューで修正してください。",
+    "formYamlOnly": "そのまま保持: {{keys}}",
+    "formConflicts": "{{keys}} はこのフォームで編集できない形です。YAML ビューで変更してください。",
+    "formEmpty": "このファイルにはまだサービスがありません。下から追加するか、YAML ビューで書いてください。",
+    "composeProjectName": "Compose プロジェクト名",
+    "composeProjectHint": "任意です。ファイルに `name:` を書き込みます。スタックを保存するフォルダは別の名前のままです。",
+    "addService": "サービスを追加",
+    "addServiceHeading": "サービスを追加",
+    "serviceNameHint": "英数字で始まり、続いて英数字・ドット・ハイフン・アンダースコアが使えます。",
+    "removeService": "サービスを削除",
+    "addVolume": "ボリュームを追加",
+    "field": {
+      "service": "サービス",
+      "command": "コマンド",
+      "source": "ボリューム名またはパス",
+      "variable": "変数",
+      "value": "値",
+      "volumeNames": "名前付きボリューム",
+      "networkNames": "定義済みネットワーク"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

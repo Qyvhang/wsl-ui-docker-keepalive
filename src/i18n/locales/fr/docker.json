@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "Enregistré, pas encore démarré",
-    "templateNote": "Les ports du modèle ne publient que sur 127.0.0.1 et utilisent des mots de passe fictifs ; modifiez les deux avant usage réel."
+    "templateNote": "Les ports du modèle ne publient que sur 127.0.0.1 et utilisent des mots de passe fictifs ; modifiez les deux avant usage réel.",
+    "mode": {
+      "form": "Formulaire",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} lignes",
+    "formHelp": "Seuls les champs affichés ici sont modifiés. Les commentaires, l'ordre des clés et tout ce que ce formulaire ne liste pas - build, deploy, healthcheck, depends_on - restent tels quels.",
+    "formInvalid": "Ce fichier n'est pas un YAML valide, il ne peut pas être affiché en formulaire. Corrigez-le dans la vue YAML.",
+    "formNotAMapping": "Ce fichier n'est pas un mapping Compose, il ne peut pas être affiché en formulaire. Corrigez-le dans la vue YAML.",
+    "formYamlOnly": "conservé tel quel : {{keys}}",
+    "formConflicts": "{{keys}} est écrit dans une forme que ce formulaire ne peut pas éditer. Utilisez la vue YAML.",
+    "formEmpty": "Aucun service dans ce fichier. Ajoutez-en un ci-dessous ou écrivez le fichier dans la vue YAML.",
+    "composeProjectName": "Nom du projet Compose",
+    "composeProjectHint": "Facultatif. Écrit `name:` dans le fichier. Le dossier du stack garde son propre nom.",
+    "addService": "Ajouter un service",
+    "addServiceHeading": "Ajouter un service",
+    "serviceNameHint": "Commence par une lettre ou un chiffre ; puis lettres, chiffres, point, tiret ou souligné.",
+    "removeService": "Supprimer le service",
+    "addVolume": "Ajouter un volume",
+    "field": {
+      "service": "Service",
+      "command": "Commande",
+      "source": "Nom du volume ou chemin",
+      "variable": "Variable",
+      "value": "Valeur",
+      "volumeNames": "Volumes nommés",
+      "networkNames": "Réseaux définis"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

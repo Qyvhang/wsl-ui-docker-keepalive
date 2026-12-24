@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "Guardado, aún sin iniciar",
-    "templateNote": "Los puertos de la plantilla solo publican en 127.0.0.1 y usan contraseñas de ejemplo; cámbialos antes de usarlos en serio."
+    "templateNote": "Los puertos de la plantilla solo publican en 127.0.0.1 y usan contraseñas de ejemplo; cámbialos antes de usarlos en serio.",
+    "mode": {
+      "form": "Formulario",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} líneas",
+    "formHelp": "Solo se cambian los campos que se muestran. Los comentarios, el orden de las claves y todo lo que este formulario no lista - build, deploy, healthcheck, depends_on - quedan tal cual.",
+    "formInvalid": "Este archivo no es YAML válido, así que no puede mostrarse como formulario. Corríjalo en la vista YAML.",
+    "formNotAMapping": "Este archivo no es un mapping de Compose, así que no puede mostrarse como formulario. Corríjalo en la vista YAML.",
+    "formYamlOnly": "conservado tal cual: {{keys}}",
+    "formConflicts": "{{keys}} tiene una forma que este formulario no puede editar. Use la vista YAML.",
+    "formEmpty": "Todavía no hay servicios en este archivo. Añada uno abajo o escriba el archivo en la vista YAML.",
+    "composeProjectName": "Nombre del proyecto Compose",
+    "composeProjectHint": "Opcional. Escribe `name:` en el archivo. La carpeta del stack conserva su propio nombre.",
+    "addService": "Añadir servicio",
+    "addServiceHeading": "Añadir un servicio",
+    "serviceNameHint": "Empieza con letra o dígito; después letras, dígitos, punto, guion o guion bajo.",
+    "removeService": "Quitar servicio",
+    "addVolume": "Añadir volumen",
+    "field": {
+      "service": "Servicio",
+      "command": "Comando",
+      "source": "Nombre del volumen o ruta",
+      "variable": "Variable",
+      "value": "Valor",
+      "volumeNames": "Volúmenes con nombre",
+      "networkNames": "Redes definidas"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

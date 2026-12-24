@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComposeTool, DockerContainer } from "../types/docker";
 import { COMPOSE_TEMPLATES, DockerComposePanel } from "./DockerComposePanel";
 
@@ -20,7 +20,11 @@ function member(id: string, project: string): DockerContainer {
 }
 
 function openPanel(
-  overrides: Partial<{ containers: DockerContainer[]; savedProjects: string[] }> = {},
+  overrides: Partial<{
+    containers: DockerContainer[];
+    savedProjects: string[];
+    onSave: (distro: string, project: string, content: string, legacy: boolean) => Promise<boolean>;
+  }> = {},
 ) {
   render(
     <DockerComposePanel
@@ -30,7 +34,7 @@ function openPanel(
       compose={compose}
       busy={false}
       onAction={vi.fn(async () => true)}
-      onSave={vi.fn(async () => true)}
+      onSave={overrides.onSave ?? vi.fn(async () => true)}
       onDelete={vi.fn(async () => true)}
     />,
   );
@@ -66,21 +70,77 @@ describe("DockerComposePanel stack list", () => {
 });
 
 describe("DockerComposePanel editor", () => {
-  it("seeds a new stack with the template the selector names", () => {
+  it("opens a new stack as a form showing the template's services", () => {
     openPanel();
     fireEvent.click(screen.getByTestId("docker-compose-new"));
-    const editor = screen.getByTestId("docker-compose-content") as HTMLTextAreaElement;
-    expect(editor.value).toContain("image: postgres:16");
+    expect(screen.getByTestId("compose-service-postgres")).toBeInTheDocument();
+    expect((screen.getByTestId("compose-image-postgres") as HTMLInputElement).value).toBe(
+      "postgres:16",
+    );
   });
 
-  it("replaces the editor text when a different template is chosen", () => {
+  it("replaces the services when a different template is chosen", () => {
     openPanel();
     fireEvent.click(screen.getByTestId("docker-compose-new"));
-    const select = screen.getByLabelText("Template") as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "redis" } });
+    fireEvent.change(screen.getByLabelText("Template"), { target: { value: "redis" } });
+    expect(screen.getByTestId("compose-service-redis")).toBeInTheDocument();
+    expect(screen.queryByTestId("compose-service-postgres")).not.toBeInTheDocument();
+  });
+
+  it("names the fields the form cannot edit instead of hiding them", () => {
+    // The templates all carry a healthcheck. Silently leaving it out of the view is
+    // what made people distrust the editor: an absent field reads as a removable one.
+    openPanel();
+    fireEvent.click(screen.getByTestId("docker-compose-new"));
+    expect(within(screen.getByTestId("compose-service-postgres")).getByText(/healthcheck/)).toBeInTheDocument();
+  });
+
+  it("keeps the YAML view in step with the form", () => {
+    openPanel();
+    fireEvent.click(screen.getByTestId("docker-compose-new"));
+    fireEvent.change(screen.getByTestId("compose-image-postgres"), {
+      target: { value: "postgres:17" },
+    });
+    fireEvent.click(screen.getByTestId("docker-compose-mode-yaml"));
     const editor = screen.getByTestId("docker-compose-content") as HTMLTextAreaElement;
-    expect(editor.value).toContain("image: redis:7");
-    expect(editor.value).not.toContain("postgres");
+    expect(editor.value).toContain("image: postgres:17");
+    // The one property the form exists to protect: everything it did not touch.
+    expect(editor.value).toContain("# source: https://hub.docker.com/_/postgres");
+    expect(editor.value).toContain("pg_isready -U app");
+    expect(editor.value).toContain("postgres_data:");
+  });
+
+  it("saves the edited file rather than a regenerated one", async () => {
+    const onSave = vi.fn(async () => true);
+    openPanel({ onSave });
+    fireEvent.click(screen.getByTestId("docker-compose-new"));
+    fireEvent.change(screen.getByTestId("docker-compose-project"), { target: { value: "blog" } });
+    fireEvent.change(screen.getByTestId("compose-image-postgres"), {
+      target: { value: "postgres:17" },
+    });
+    fireEvent.click(screen.getByTestId("docker-compose-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByTestId("compose-form")).not.toBeInTheDocument());
+    const [, , content] = onSave.mock.calls[0];
+    expect(content).toContain("image: postgres:17");
+    expect(content).toContain("POSTGRES_PASSWORD: change-me");
+    expect(content).toContain("healthcheck:");
+  });
+
+  it("keeps a half-entered port on screen without writing it", () => {
+    // A row that is not complete yet has no legal place in the file. Writing it would
+    // publish the wrong mapping; dropping it from the view would throw away what the
+    // user is typing. The draft lives in the form, the file holds only real entries.
+    openPanel();
+    fireEvent.click(screen.getByTestId("docker-compose-new"));
+    fireEvent.click(screen.getByTestId("compose-add-port-postgres"));
+    const row = within(screen.getByTestId("compose-port-row-postgres-1"));
+    fireEvent.change(row.getAllByRole("textbox")[1], { target: { value: "9000" } });
+    expect((row.getAllByRole("textbox")[1] as HTMLInputElement).value).toBe("9000");
+    fireEvent.click(screen.getByTestId("docker-compose-mode-yaml"));
+    expect((screen.getByTestId("docker-compose-content") as HTMLTextAreaElement).value).not.toContain(
+      "9000",
+    );
   });
 
   it("publishes template ports on the loopback address only", () => {

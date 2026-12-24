@@ -16,6 +16,7 @@ import { Modal } from "./ui/Modal";
 import { Input, Select } from "./ui/Input";
 import { LoadingSpinner } from "./ui/States";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ComposeForm } from "./ComposeForm";
 import { CloseIcon, DownloadIcon, RefreshIcon, StopIcon, TerminalIcon, TrashIcon, WarningIcon } from "./icons";
 
 export interface ComposeTemplate {
@@ -297,6 +298,12 @@ export function DockerComposePanel({
     content: string;
     isNew: boolean;
     template: string;
+    /**
+     * `form` is the default: an ordinary change to an image tag or a port should not
+     * require reading YAML, and it must not rewrite the parts of the file the user did
+     * not touch. `yaml` is the full editor, always available.
+     */
+    mode: "form" | "yaml";
   } | null>(null);
   const [editorError, setEditorError] = useState<DockerError | null>(null);
   const [saving, setSaving] = useState(false);
@@ -366,6 +373,7 @@ export function DockerComposePanel({
         content: content ?? "",
         isNew: content === null,
         template: "",
+        mode: "form",
       });
     } catch (raw) {
       setEditorError(normalizeDockerError(raw));
@@ -428,7 +436,7 @@ export function DockerComposePanel({
             // template's YAML: an empty textarea labelled with a template name
             // saves nothing, and Save is disabled until it has text.
             const template = "postgres";
-            setEditor({ project: "", content: templateYaml(template), isNew: true, template });
+            setEditor({ project: "", content: templateYaml(template), isNew: true, template, mode: "form" });
           }}
           data-testid="docker-compose-new"
         >
@@ -544,14 +552,44 @@ export function DockerComposePanel({
                 />
               )}
             </div>
-            <textarea
-              className="min-h-[42vh] flex-1 resize-y rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] leading-relaxed text-theme-text-secondary focus:outline-none focus:border-theme-border-accent"
-              spellCheck={false}
-              value={editor.content}
-              placeholder={t("compose.contentPlaceholder")}
-              onChange={(event) => setEditor({ ...editor, content: event.target.value })}
-              data-testid="docker-compose-content"
-            />
+            <div className="flex items-center gap-1 border-b border-theme-border-primary pb-1">
+              {(["form", "yaml"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setEditor({ ...editor, mode: option })}
+                  className={`rounded-md px-2.5 py-1 text-xs ${
+                    editor.mode === option
+                      ? "bg-theme-bg-tertiary text-theme-text-primary"
+                      : "text-theme-text-muted hover:text-theme-text-secondary"
+                  }`}
+                  data-testid={`docker-compose-mode-${option}`}
+                >
+                  {t(`compose.mode.${option}`)}
+                </button>
+              ))}
+              <span className="ml-auto text-[11px] text-theme-text-muted" data-testid="docker-compose-size">
+                {t("compose.lineCount", { count: editor.content.split("\n").length })}
+              </span>
+            </div>
+            {editor.mode === "yaml" ? (
+              <textarea
+                className="min-h-[42vh] flex-1 resize-y rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] leading-relaxed text-theme-text-secondary focus:outline-none focus:border-theme-border-accent"
+                spellCheck={false}
+                value={editor.content}
+                placeholder={t("compose.contentPlaceholder")}
+                onChange={(event) => setEditor({ ...editor, content: event.target.value })}
+                data-testid="docker-compose-content"
+              />
+            ) : (
+              <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                <ComposeForm
+                  content={editor.content}
+                  disabled={saving || busy}
+                  onChange={(content) => setEditor({ ...editor, content })}
+                />
+              </div>
+            )}
             {editor.isNew && editor.template && (
               <p className="text-[11px] text-theme-text-muted">{t("compose.templateNote")}</p>
             )}

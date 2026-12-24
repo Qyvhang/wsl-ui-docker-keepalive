@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "Saved, not started yet",
-    "templateNote": "Template ports publish on 127.0.0.1 only and use placeholder passwords; change both before real use."
+    "templateNote": "Template ports publish on 127.0.0.1 only and use placeholder passwords; change both before real use.",
+    "mode": {
+      "form": "Form",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}} lines",
+    "formHelp": "Only the fields shown here are changed. Comments, key order and anything this form does not list - build, deploy, healthcheck, depends_on - stay exactly as written.",
+    "formInvalid": "This file is not valid YAML, so it cannot be shown as a form. Fix it in the YAML view.",
+    "formNotAMapping": "This file is not a Compose mapping, so it cannot be shown as a form. Fix it in the YAML view.",
+    "formYamlOnly": "kept as written: {{keys}}",
+    "formConflicts": "{{keys}} is written in a shape this form cannot edit. Use the YAML view to change it.",
+    "formEmpty": "No services in this file yet. Add one below, or write the file in the YAML view.",
+    "composeProjectName": "Compose project name",
+    "composeProjectHint": "Optional. Writes `name:` into the file. The folder the stack is saved in keeps its own name.",
+    "addService": "Add service",
+    "addServiceHeading": "Add a service",
+    "serviceNameHint": "Starts with a letter or digit; then letters, digits, dot, dash or underscore.",
+    "removeService": "Remove service",
+    "addVolume": "Add volume",
+    "field": {
+      "service": "Service",
+      "command": "Command",
+      "source": "Volume name or path",
+      "variable": "Variable",
+      "value": "Value",
+      "volumeNames": "Named volumes",
+      "networkNames": "Defined networks"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",

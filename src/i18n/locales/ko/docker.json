@@ -276,7 +276,34 @@
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
     "savedOnly": "저장됨, 아직 시작되지 않음",
-    "templateNote": "템플릿 포트는 127.0.0.1만 공개하며 암호는 자리 표시자입니다. 실제 사용 전에 두 가지를 모두 변경하세요."
+    "templateNote": "템플릿 포트는 127.0.0.1만 공개하며 암호는 자리 표시자입니다. 실제 사용 전에 두 가지를 모두 변경하세요.",
+    "mode": {
+      "form": "폼",
+      "yaml": "YAML"
+    },
+    "lineCount": "{{count}}줄",
+    "formHelp": "여기에 표시된 항목만 변경됩니다. 주석, 키 순서, 이 폼이 다루지 않는 항목(build, deploy, healthcheck, depends_on)은 적힌 대로 유지됩니다.",
+    "formInvalid": "이 파일은 올바른 YAML이 아니면 폼으로 표시할 수 없습니다. YAML 뷰에서 수정하세요.",
+    "formNotAMapping": "이 파일은 Compose 맵이 아니므로 폼으로 표시할 수 없습니다. YAML 뷰에서 수정하세요.",
+    "formYamlOnly": "적힌 대로 유지: {{keys}}",
+    "formConflicts": "{{keys}}는 이 폼이 편집할 수 없는 형태입니다. YAML 뷰에서 변경하세요.",
+    "formEmpty": "이 파일에는 아직 서비스가 없습니다. 아래에서 추가하거나 YAML 뷰에 직접 작성하세요.",
+    "composeProjectName": "Compose 프로젝트 이름",
+    "composeProjectHint": "선택 사항이며 파일에 `name:`을 기록합니다. 스택이 저장되는 폴더는 이름을 그대로 씁니다.",
+    "addService": "서비스 추가",
+    "addServiceHeading": "서비스 추가",
+    "serviceNameHint": "문자 또는 숫자로 시작하고 이후 문자·숫자·점·하이픈·언더스코어를 쓸 수 있습니다.",
+    "removeService": "서비스 제거",
+    "addVolume": "볼륨 추가",
+    "field": {
+      "service": "서비스",
+      "command": "명령",
+      "source": "볼륨 이름 또는 경로",
+      "variable": "변수",
+      "value": "값",
+      "volumeNames": "이름 지정 볼륨",
+      "networkNames": "정의된 네트워크"
+    }
   },
   "engineConfig": {
     "title": "daemon.json",
