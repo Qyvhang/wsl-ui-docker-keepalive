@@ -88,15 +88,9 @@ pub struct DockerContainer {
     pub id: String,
     pub name: String,
     pub image: String,
-    pub image_id: String,
-    pub command: String,
-    pub created: String,
     pub state: String,
     pub running: bool,
     pub health: Option<String>,
-    pub restart_policy: String,
-    pub started_at: Option<String>,
-    pub finished_at: Option<String>,
     pub compose_project: Option<String>,
     pub compose_service: Option<String>,
     pub ports: Vec<DockerPortBinding>,
@@ -108,10 +102,9 @@ pub struct DockerImage {
     pub id: String,
     pub repo_tags: Vec<String>,
     pub repo_digests: Vec<String>,
+    /// RFC 3339 timestamp (the HTTP API reports epoch seconds; converted).
     pub created: String,
     pub size: u64,
-    pub architecture: String,
-    pub os: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,7 +160,6 @@ pub enum ContainerAction {
     Start,
     Stop,
     Restart,
-    Kill,
     Remove,
     Unpause,
 }
@@ -178,7 +170,6 @@ impl ContainerAction {
             "start" => Some(Self::Start),
             "stop" => Some(Self::Stop),
             "restart" => Some(Self::Restart),
-            "kill" => Some(Self::Kill),
             "remove" => Some(Self::Remove),
             "unpause" => Some(Self::Unpause),
             _ => None,
@@ -309,44 +300,6 @@ fn run_docker(distro: &str, args: &[&str]) -> Result<String, DockerError> {
     run_docker_output(distro, args).map(|output| output.stdout)
 }
 
-fn list_ids(distro: &str, args: &[&str]) -> Result<Vec<String>, DockerError> {
-    let stdout = run_docker(distro, args)?;
-    let mut seen = HashSet::new();
-    let mut ids = Vec::new();
-    for line in stdout.lines() {
-        let id = line.trim();
-        if !id.is_empty() && seen.insert(id.to_string()) {
-            ids.push(id.to_string());
-        }
-    }
-    Ok(ids)
-}
-
-/// Keep each `docker inspect` argv well below the Windows command-line limit.
-const INSPECT_BATCH: usize = 100;
-
-fn inspect(distro: &str, kind: &str, ids: &[String]) -> Result<Vec<Value>, DockerError> {
-    let mut objects = Vec::new();
-    for batch in ids.chunks(INSPECT_BATCH) {
-        let mut args: Vec<&str> = vec!["inspect", "--type", kind];
-        args.extend(batch.iter().map(String::as_str));
-        let output = wsl_executor()
-            .exec_program(distro, None, "docker", &args)
-            .map_err(|error| map_wsl_error(distro, error))?;
-        if !output.success {
-            // An object can disappear between the list call and inspect; the
-            // CLI still prints JSON for the survivors before exiting non-zero.
-            if let Ok(values) = parse_inspect_array(&output.stdout, kind) {
-                objects.extend(values);
-                continue;
-            }
-            return Err(classify_failure(distro, &output.stderr, &output.stdout));
-        }
-        objects.extend(parse_inspect_array(&output.stdout, kind)?);
-    }
-    Ok(objects)
-}
-
 fn parse_inspect_array(stdout: &str, what: &str) -> Result<Vec<Value>, DockerError> {
     let value: Value = serde_json::from_str(stdout.trim()).map_err(|e| {
         DockerError::new(
@@ -468,32 +421,7 @@ pub fn probe(distro: &str) -> DockerEngine {
 
 // ==================== Containers ====================
 
-pub fn list_containers(distro: &str, all: bool) -> Result<Vec<DockerContainer>, DockerError> {
-    validate_distro(distro)?;
-    ensure_distro_running(distro)?;
-    let args: &[&str] = if all {
-        &["ps", "-aq", "--no-trunc"]
-    } else {
-        &["ps", "-q", "--no-trunc"]
-    };
-    let ids = list_ids(distro, args)?;
-    let values = inspect(distro, "container", &ids)?;
-    Ok(values.into_iter().map(parse_container).collect())
-}
-
 fn parse_container(container: Value) -> DockerContainer {
-    let command = container
-        .pointer("/Config/Cmd")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .unwrap_or_default();
-
     DockerContainer {
         id: str_at(&container, "/Id").unwrap_or_default(),
         name: str_at(&container, "/Name")
@@ -503,23 +431,71 @@ fn parse_container(container: Value) -> DockerContainer {
         image: str_at(&container, "/Config/Image")
             .or_else(|| str_at(&container, "/Image"))
             .unwrap_or_default(),
-        image_id: str_at(&container, "/Image").unwrap_or_default(),
-        command,
-        created: str_at(&container, "/Created").unwrap_or_default(),
         state: str_at(&container, "/State/Status").unwrap_or_else(|| "unknown".to_string()),
         running: container
             .pointer("/State/Running")
             .and_then(Value::as_bool)
             .unwrap_or(false),
         health: str_at(&container, "/State/Health/Status"),
-        restart_policy: str_at(&container, "/HostConfig/RestartPolicy/Name")
-            .unwrap_or_else(|| "no".to_string()),
-        started_at: str_at(&container, "/State/StartedAt"),
-        finished_at: str_at(&container, "/State/FinishedAt"),
         compose_project: str_at(&container, "/Config/Labels/com.docker.compose.project"),
         compose_service: str_at(&container, "/Config/Labels/com.docker.compose.service"),
         ports: parse_ports(container.pointer("/NetworkSettings/Ports")),
     }
+}
+
+/// Same container, from the `GET /containers/json?all=1` HTTP response.
+/// That shape omits `State.Health`, so the health word is read from the
+/// trailing parenthesised part of `Status` (e.g. `Up 3 hours (healthy)`).
+fn parse_container_http(container: &Value) -> DockerContainer {
+    let state = str_at(container, "/State").unwrap_or_else(|| "unknown".to_string());
+    DockerContainer {
+        id: str_at(container, "/Id").unwrap_or_default(),
+        name: str_at(container, "/Names/0")
+            .unwrap_or_default()
+            .trim_start_matches('/')
+            .to_string(),
+        image: str_at(container, "/Image").unwrap_or_default(),
+        running: state == "running",
+        state,
+        health: health_from_status(&str_at(container, "/Status").unwrap_or_default()),
+        compose_project: str_at(container, "/Labels/com.docker.compose.project"),
+        compose_service: str_at(container, "/Labels/com.docker.compose.service"),
+        ports: parse_http_ports(container.get("Ports")),
+    }
+}
+
+/// Extract the health word Docker appends to the human `Status` text.
+fn health_from_status(status: &str) -> Option<String> {
+    let rest = status.trim().strip_suffix(')')?;
+    let (_, keyword) = rest.rsplit_once('(')?;
+    match keyword.trim() {
+        "healthy" => Some("healthy".to_string()),
+        "unhealthy" => Some("unhealthy".to_string()),
+        "health: starting" => Some("starting".to_string()),
+        _ => None,
+    }
+}
+
+/// `Ports` in `/containers/json`: `{PrivatePort, PublicPort?, Type, IP?}`.
+fn parse_http_ports(ports: Option<&Value>) -> Vec<DockerPortBinding> {
+    let mut result = Vec::new();
+    if let Some(items) = ports.and_then(Value::as_array) {
+        for item in items {
+            let Some(private_port) = item.get("PrivatePort").and_then(Value::as_u64) else {
+                continue;
+            };
+            let protocol = item.get("Type").and_then(Value::as_str).unwrap_or("tcp");
+            result.push(DockerPortBinding {
+                container_port: format!("{}/{}", private_port, protocol),
+                host_ip: str_at(item, "/IP"),
+                host_port: item
+                    .get("PublicPort")
+                    .and_then(Value::as_u64)
+                    .map(|port| port.to_string()),
+            });
+        }
+    }
+    sort_ports(result)
 }
 
 fn parse_ports(ports: Option<&Value>) -> Vec<DockerPortBinding> {
@@ -544,6 +520,10 @@ fn parse_ports(ports: Option<&Value>) -> Vec<DockerPortBinding> {
             }
         }
     }
+    sort_ports(result)
+}
+
+fn sort_ports(mut result: Vec<DockerPortBinding>) -> Vec<DockerPortBinding> {
     result.sort_by(|a, b| {
         a.container_port
             .cmp(&b.container_port)
@@ -569,9 +549,6 @@ pub fn container_action(
         }
         ContainerAction::Restart => {
             run_docker(distro, &["restart", container])?;
-        }
-        ContainerAction::Kill => {
-            run_docker(distro, &["kill", container])?;
         }
         ContainerAction::Remove => {
             run_docker(distro, &["rm", "-f", container])?;
@@ -747,14 +724,6 @@ fn parse_docker_size(text: &str) -> u64 {
 
 // ==================== Images ====================
 
-pub fn list_images(distro: &str) -> Result<Vec<DockerImage>, DockerError> {
-    validate_distro(distro)?;
-    ensure_distro_running(distro)?;
-    let ids = list_ids(distro, &["images", "-aq", "--no-trunc"])?;
-    let values = inspect(distro, "image", &ids)?;
-    Ok(values.into_iter().map(parse_image).collect())
-}
-
 fn parse_image(image: Value) -> DockerImage {
     DockerImage {
         id: str_at(&image, "/Id").unwrap_or_default(),
@@ -762,9 +731,46 @@ fn parse_image(image: Value) -> DockerImage {
         repo_digests: string_array(&image, "/RepoDigests"),
         created: str_at(&image, "/Created").unwrap_or_default(),
         size: image.get("Size").and_then(Value::as_u64).unwrap_or(0),
-        architecture: str_at(&image, "/Architecture").unwrap_or_default(),
-        os: str_at(&image, "/Os").unwrap_or_default(),
     }
+}
+
+/// Same image, from the `GET /images/json` HTTP response: `Created` is epoch
+/// seconds there, so it is converted to the RFC 3339 string the UI formats.
+fn parse_image_http(image: &Value) -> DockerImage {
+    let created = image
+        .get("Created")
+        .and_then(Value::as_u64)
+        .map(epoch_to_iso)
+        .unwrap_or_default();
+    DockerImage {
+        id: str_at(image, "/Id").unwrap_or_default(),
+        repo_tags: string_array(image, "/RepoTags"),
+        repo_digests: string_array(image, "/RepoDigests"),
+        created,
+        size: image.get("Size").and_then(Value::as_u64).unwrap_or(0),
+    }
+}
+
+/// Convert Unix epoch seconds to `YYYY-MM-DDTHH:MM:SSZ` without a date crate
+/// (civil-from-days, Howard Hinnant's algorithm).
+fn epoch_to_iso(seconds: u64) -> String {
+    let secs = seconds as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        year, month, day, hour, minute, second
+    )
 }
 
 pub fn remove_image(distro: &str, image: &str, force: bool) -> Result<(), DockerError> {
@@ -786,14 +792,6 @@ pub fn prune_images(distro: &str) -> Result<String, DockerError> {
 }
 
 // ==================== Volumes ====================
-
-pub fn list_volumes(distro: &str) -> Result<Vec<DockerVolume>, DockerError> {
-    validate_distro(distro)?;
-    ensure_distro_running(distro)?;
-    let names = list_ids(distro, &["volume", "ls", "-q"])?;
-    let values = inspect(distro, "volume", &names)?;
-    Ok(values.into_iter().map(parse_volume).collect())
-}
 
 fn parse_volume(volume: Value) -> DockerVolume {
     DockerVolume {
@@ -820,14 +818,6 @@ pub fn prune_volumes(distro: &str) -> Result<String, DockerError> {
 }
 
 // ==================== Networks ====================
-
-pub fn list_networks(distro: &str) -> Result<Vec<DockerNetwork>, DockerError> {
-    validate_distro(distro)?;
-    ensure_distro_running(distro)?;
-    let ids = list_ids(distro, &["network", "ls", "-q", "--no-trunc"])?;
-    let values = inspect(distro, "network", &ids)?;
-    Ok(values.into_iter().map(parse_network).collect())
-}
 
 fn parse_network(network: Value) -> DockerNetwork {
     let containers = network
@@ -885,9 +875,44 @@ pub struct DockerSnapshot {
 /// sections framed by `@@NAME:status` lines. A section is only marked `ok`
 /// when the command actually succeeded — failures carry the CLI message so
 /// the snapshot reports them instead of pretending the list is empty.
-/// Inspect is only retried (for its error text) when it produced no output,
-/// so the common path stays at one process per resource type.
+///
+/// Fast path: when the daemon is reachable the same way the CLI would reach
+/// it (default unix socket, no `DOCKER_HOST` / `currentContext` override) and
+/// `curl` is installed, the five reads go through the Docker Engine HTTP API
+/// — one tiny curl instead of nine docker CLI startups. Any failure (socket
+/// blocked because the user needs sudo, daemon down, curl missing, custom
+/// context...) falls through to the CLI pipeline, which owns the canonical
+/// error classification, so behaviour never gets worse than before.
+/// `@@FORMAT:http` tells the parser which shape the sections carry; its
+/// absence means CLI inspect output.
 const SNAPSHOT_SCRIPT: &str = r#"
+fast=""
+if [ -z "$DOCKER_HOST" ] && [ -z "$DOCKER_CONTEXT" ] && [ -z "$DOCKER_CONFIG" ] && command -v curl >/dev/null 2>&1; then
+  if [ -f "$HOME/.docker/config.json" ] && grep -q '"currentContext"' "$HOME/.docker/config.json" 2>/dev/null; then
+    fast=""
+  elif [ -S /var/run/docker.sock ]; then
+    fast=1
+  fi
+fi
+
+if [ -n "$fast" ]; then
+  fetch() { curl -fsS --max-time 10 --unix-socket /var/run/docker.sock "http://localhost$1" 2>/dev/null; }
+  info=$(fetch /info); rc=$?
+  if [ $rc -eq 0 ]; then containers=$(fetch '/containers/json?all=1'); rc=$?; fi
+  if [ $rc -eq 0 ]; then images=$(fetch /images/json); rc=$?; fi
+  if [ $rc -eq 0 ]; then volumes=$(fetch /volumes); rc=$?; fi
+  if [ $rc -eq 0 ]; then networks=$(fetch /networks); rc=$?; fi
+  if [ $rc -eq 0 ] && [ -n "$info" ]; then
+    printf '@@FORMAT:http\n'
+    printf '@@ENGINE:ok\n%s\n' "$info"
+    printf '@@CONTAINERS:ok\n%s\n' "$containers"
+    printf '@@IMAGES:ok\n%s\n' "$images"
+    printf '@@VOLUMES:ok\n%s\n' "$volumes"
+    printf '@@NETWORKS:ok\n%s\n' "$networks"
+    exit 0
+  fi
+fi
+
 info=$(docker info --format '{{json .}}' 2>&1)
 if [ $? -ne 0 ]; then
   printf '@@ENGINE:err\n%s\n' "$info"
@@ -897,15 +922,26 @@ printf '@@ENGINE:ok\n%s\n' "$info"
 
 dump() {
   name=$1; type=$2; shift 2
-  ids=$("$@" 2>&1)
-  if [ $? -ne 0 ]; then printf '@@%s:err\n%s\n' "$name" "$ids"; exit 0; fi
+  ids=$("$@" 2>/dev/null)
+  if [ $? -ne 0 ]; then
+    err=$("$@" 2>&1 >/dev/null)
+    printf '@@%s:err\n%s\n' "$name" "$err"
+    exit 0
+  fi
   if [ -z "$ids" ]; then printf '@@%s:ok\n[]\n' "$name"; return 0; fi
   out=$(docker inspect --type "$type" $ids 2>/dev/null)
   if [ -n "$out" ]; then
     printf '@@%s:ok\n%s\n' "$name" "$out"
   else
     err=$(docker inspect --type "$type" $ids 2>&1 >/dev/null)
-    printf '@@%s:err\n%s\n' "$name" "$err"
+    case "$err" in
+      *"No such"*|*"no such"*)
+        # Every listed object vanished before inspect ran; an empty list is
+        # the truthful answer, not a failure.
+        printf '@@%s:ok\n[]\n' "$name" ;;
+      *)
+        printf '@@%s:err\n%s\n' "$name" "$err" ;;
+    esac
   fi
 }
 
@@ -945,12 +981,13 @@ fn snapshot_section<'a>(
         .find(|(section_name, _, _)| section_name == name)
 }
 
-fn snapshot_values(
+/// Body of a successful snapshot section; a missing section (truncated
+/// output) or an `err` status becomes a classified error.
+fn snapshot_body<'a>(
     distro: &str,
-    sections: &[(String, String, String)],
+    sections: &'a [(String, String, String)],
     name: &str,
-    what: &str,
-) -> Result<Vec<Value>, DockerError> {
+) -> Result<&'a str, DockerError> {
     let Some((_, status, body)) = snapshot_section(sections, name) else {
         return Err(DockerError::new(
             DockerErrorKind::CommandFailed,
@@ -964,7 +1001,127 @@ fn snapshot_values(
     if status != "ok" {
         return Err(classify_failure(distro, body, ""));
     }
-    parse_inspect_array(body, what)
+    Ok(body)
+}
+
+fn snapshot_values(
+    distro: &str,
+    sections: &[(String, String, String)],
+    name: &str,
+    what: &str,
+) -> Result<Vec<Value>, DockerError> {
+    parse_inspect_array(snapshot_body(distro, sections, name)?, what)
+}
+
+fn parse_json_array(body: &str, what: &str) -> Result<Vec<Value>, DockerError> {
+    let value: Value = serde_json::from_str(body.trim()).map_err(|e| {
+        DockerError::new(
+            DockerErrorKind::Parse,
+            format!("failed to parse docker {} output: {}", what, e),
+        )
+    })?;
+    value.as_array().cloned().ok_or_else(|| {
+        DockerError::new(
+            DockerErrorKind::Parse,
+            format!("docker {} output was not a JSON array", what),
+        )
+    })
+}
+
+/// `GET /volumes` wraps its list: `{"Volumes": [...] | null, "Warnings": ...}`.
+fn parse_volume_list(body: &str) -> Result<Vec<Value>, DockerError> {
+    let value: Value = serde_json::from_str(body.trim()).map_err(|e| {
+        DockerError::new(
+            DockerErrorKind::Parse,
+            format!("failed to parse docker volumes output: {}", e),
+        )
+    })?;
+    match value.get("Volumes") {
+        Some(Value::Array(items)) => Ok(items.clone()),
+        Some(Value::Null) => Ok(Vec::new()),
+        _ => Err(DockerError::new(
+            DockerErrorKind::Parse,
+            "docker volumes response has no 'Volumes' field",
+        )),
+    }
+}
+
+fn snapshot_http_resources(
+    distro: &str,
+    sections: &[(String, String, String)],
+) -> Result<
+    (
+        Vec<DockerContainer>,
+        Vec<DockerImage>,
+        Vec<DockerVolume>,
+        Vec<DockerNetwork>,
+    ),
+    DockerError,
+> {
+    let containers =
+        parse_json_array(snapshot_body(distro, sections, "CONTAINERS")?, "containers")?;
+    let images = parse_json_array(snapshot_body(distro, sections, "IMAGES")?, "images")?;
+    let volumes = parse_volume_list(snapshot_body(distro, sections, "VOLUMES")?)?;
+    let networks = parse_json_array(snapshot_body(distro, sections, "NETWORKS")?, "networks")?;
+    Ok((
+        dedupe_values(containers, "/Id")
+            .iter()
+            .map(parse_container_http)
+            .collect(),
+        dedupe_values(images, "/Id")
+            .iter()
+            .map(parse_image_http)
+            .collect(),
+        dedupe_values(volumes, "/Name")
+            .into_iter()
+            .map(parse_volume)
+            .collect(),
+        dedupe_values(networks, "/Id")
+            .into_iter()
+            .map(parse_network)
+            .collect(),
+    ))
+}
+
+fn snapshot_cli_resources(
+    distro: &str,
+    sections: &[(String, String, String)],
+) -> Result<
+    (
+        Vec<DockerContainer>,
+        Vec<DockerImage>,
+        Vec<DockerVolume>,
+        Vec<DockerNetwork>,
+    ),
+    DockerError,
+> {
+    Ok((
+        dedupe_values(
+            snapshot_values(distro, sections, "CONTAINERS", "container")?,
+            "/Id",
+        )
+        .into_iter()
+        .map(parse_container)
+        .collect(),
+        dedupe_values(snapshot_values(distro, sections, "IMAGES", "image")?, "/Id")
+            .into_iter()
+            .map(parse_image)
+            .collect(),
+        dedupe_values(
+            snapshot_values(distro, sections, "VOLUMES", "volume")?,
+            "/Name",
+        )
+        .into_iter()
+        .map(parse_volume)
+        .collect(),
+        dedupe_values(
+            snapshot_values(distro, sections, "NETWORKS", "network")?,
+            "/Id",
+        )
+        .into_iter()
+        .map(parse_network)
+        .collect(),
+    ))
 }
 
 /// `docker images -aq` (and similar list commands) repeat an ID per tag, so
@@ -990,12 +1147,28 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
     let sections = parse_snapshot_sections(stdout);
     let engine = match snapshot_section(&sections, "ENGINE") {
         Some((_, status, body)) if status == "ok" => {
-            let value: Value = serde_json::from_str(body.trim()).unwrap_or(Value::Null);
-            DockerEngine {
-                distro: distro.to_string(),
-                available: true,
-                server_version: str_at(&value, "/ServerVersion"),
-                error: None,
+            // A successful exit with non-JSON output means the response was
+            // corrupted (e.g. a warning line mixed into stdout): report it
+            // instead of claiming the engine is available with no version.
+            match serde_json::from_str::<Value>(body.trim()) {
+                Ok(value) => DockerEngine {
+                    distro: distro.to_string(),
+                    available: true,
+                    server_version: str_at(&value, "/ServerVersion"),
+                    error: None,
+                },
+                Err(error) => DockerEngine {
+                    distro: distro.to_string(),
+                    available: false,
+                    server_version: None,
+                    error: Some(DockerError::new(
+                        DockerErrorKind::Parse,
+                        format!(
+                            "failed to parse docker info output from '{}': {}",
+                            distro, error
+                        ),
+                    )),
+                },
             }
         }
         Some((_, _, body)) => DockerEngine {
@@ -1025,36 +1198,21 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
         });
     }
 
+    let http = snapshot_section(&sections, "FORMAT")
+        .map(|(_, status, _)| status == "http")
+        .unwrap_or(false);
+    let (containers, images, volumes, networks) = if http {
+        snapshot_http_resources(distro, &sections)?
+    } else {
+        snapshot_cli_resources(distro, &sections)?
+    };
+
     Ok(DockerSnapshot {
-        containers: dedupe_values(
-            snapshot_values(distro, &sections, "CONTAINERS", "container")?,
-            "/Id",
-        )
-        .into_iter()
-        .map(parse_container)
-        .collect(),
-        images: dedupe_values(
-            snapshot_values(distro, &sections, "IMAGES", "image")?,
-            "/Id",
-        )
-        .into_iter()
-        .map(parse_image)
-        .collect(),
-        volumes: dedupe_values(
-            snapshot_values(distro, &sections, "VOLUMES", "volume")?,
-            "/Name",
-        )
-        .into_iter()
-        .map(parse_volume)
-        .collect(),
-        networks: dedupe_values(
-            snapshot_values(distro, &sections, "NETWORKS", "network")?,
-            "/Id",
-        )
-        .into_iter()
-        .map(parse_network)
-        .collect(),
         engine,
+        containers,
+        images,
+        volumes,
+        networks,
     })
 }
 
@@ -1181,17 +1339,6 @@ pub async fn docker_engine_status(distro: String) -> DockerEngine {
 }
 
 #[tauri::command]
-pub async fn docker_list_containers(
-    distro: String,
-    all: bool,
-) -> Result<Vec<DockerContainer>, DockerError> {
-    validate_distro(&distro)?;
-    tokio::task::spawn_blocking(move || list_containers(&distro, all))
-        .await
-        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
-}
-
-#[tauri::command]
 pub async fn docker_container_action(
     distro: String,
     id: String,
@@ -1224,14 +1371,6 @@ pub async fn docker_container_logs(
 }
 
 #[tauri::command]
-pub async fn docker_list_images(distro: String) -> Result<Vec<DockerImage>, DockerError> {
-    validate_distro(&distro)?;
-    tokio::task::spawn_blocking(move || list_images(&distro))
-        .await
-        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
-}
-
-#[tauri::command]
 pub async fn docker_remove_image(
     distro: String,
     id: String,
@@ -1253,14 +1392,6 @@ pub async fn docker_prune_images(distro: String) -> Result<String, DockerError> 
 }
 
 #[tauri::command]
-pub async fn docker_list_volumes(distro: String) -> Result<Vec<DockerVolume>, DockerError> {
-    validate_distro(&distro)?;
-    tokio::task::spawn_blocking(move || list_volumes(&distro))
-        .await
-        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
-}
-
-#[tauri::command]
 pub async fn docker_remove_volume(distro: String, name: String) -> Result<(), DockerError> {
     validate_distro(&distro)?;
     validate_ref(&name, "volume")?;
@@ -1273,14 +1404,6 @@ pub async fn docker_remove_volume(distro: String, name: String) -> Result<(), Do
 pub async fn docker_prune_volumes(distro: String) -> Result<String, DockerError> {
     validate_distro(&distro)?;
     tokio::task::spawn_blocking(move || prune_volumes(&distro))
-        .await
-        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
-}
-
-#[tauri::command]
-pub async fn docker_list_networks(distro: String) -> Result<Vec<DockerNetwork>, DockerError> {
-    validate_distro(&distro)?;
-    tokio::task::spawn_blocking(move || list_networks(&distro))
         .await
         .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
 }
@@ -1531,10 +1654,8 @@ mod tests {
         assert_eq!(container.id, "abc123");
         assert_eq!(container.name, "web");
         assert_eq!(container.image, "nginx:latest");
-        assert_eq!(container.command, "nginx -g daemon off;");
         assert!(container.running);
         assert_eq!(container.health, None);
-        assert_eq!(container.restart_policy, "unless-stopped");
         assert_eq!(container.compose_project.as_deref(), Some("site"));
         assert_eq!(container.compose_service.as_deref(), Some("web"));
         assert_eq!(container.ports.len(), 2);
@@ -1818,5 +1939,175 @@ mod tests {
 
         assert_eq!(stats.id, "abc123");
         assert!((stats.cpu_percent - 2.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn snapshot_reports_malformed_engine_info_as_unavailable() {
+        let stdout = concat!(
+            "@@ENGINE:ok\n",
+            "WARNING: something leaked into stdout\n",
+            "{\"ServerVersion\":\"29.10.2\"}\n",
+        );
+
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("engine failure is a snapshot");
+
+        assert!(!snapshot.engine.available);
+        assert_eq!(
+            snapshot.engine.error.as_ref().map(|error| error.kind),
+            Some(DockerErrorKind::Parse)
+        );
+    }
+
+    #[test]
+    fn snapshot_reports_missing_resource_sections() {
+        let stdout = concat!(
+            "@@ENGINE:ok\n{\"ServerVersion\":\"29.10.2\"}\n",
+            "@@CONTAINERS:ok\n[]\n",
+            // A truncated snapshot has no IMAGES/VOLUMES/NETWORKS sections.
+        );
+
+        let error = parse_snapshot("Ubuntu", stdout).expect_err("missing sections must surface");
+
+        assert_eq!(error.kind, DockerErrorKind::CommandFailed);
+        assert!(error.message.contains("images section"));
+    }
+
+    #[test]
+    fn epoch_converts_to_rfc3339() {
+        assert_eq!(epoch_to_iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(epoch_to_iso(1_700_000_000), "2023-11-14T22:13:20Z");
+        // Leap day.
+        assert_eq!(epoch_to_iso(1_709_164_800), "2024-02-29T00:00:00Z");
+    }
+
+    #[test]
+    fn parses_http_container_list_items() {
+        let item: Value = serde_json::from_str(
+            r#"{
+                "Id": "abc123",
+                "Names": ["/web"],
+                "Image": "nginx:latest",
+                "State": "running",
+                "Status": "Up 3 hours (healthy)",
+                "Labels": {
+                    "com.docker.compose.project": "site",
+                    "com.docker.compose.service": "web"
+                },
+                "Ports": [
+                    {"IP": "0.0.0.0", "PrivatePort": 80, "PublicPort": 8080, "Type": "tcp"},
+                    {"PrivatePort": 443, "Type": "tcp"}
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let container = parse_container_http(&item);
+
+        assert_eq!(container.id, "abc123");
+        assert_eq!(container.name, "web");
+        assert_eq!(container.image, "nginx:latest");
+        assert_eq!(container.state, "running");
+        assert!(container.running);
+        assert_eq!(container.health.as_deref(), Some("healthy"));
+        assert_eq!(container.compose_project.as_deref(), Some("site"));
+        assert_eq!(container.compose_service.as_deref(), Some("web"));
+        let published = container
+            .ports
+            .iter()
+            .find(|p| p.container_port == "80/tcp")
+            .unwrap();
+        assert_eq!(published.host_ip.as_deref(), Some("0.0.0.0"));
+        assert_eq!(published.host_port.as_deref(), Some("8080"));
+        let exposed = container
+            .ports
+            .iter()
+            .find(|p| p.container_port == "443/tcp")
+            .unwrap();
+        assert_eq!(exposed.host_port, None);
+    }
+
+    #[test]
+    fn health_from_status_matches_docker_wording() {
+        assert_eq!(
+            health_from_status("Up 3 hours (healthy)").as_deref(),
+            Some("healthy")
+        );
+        assert_eq!(
+            health_from_status("Up 1 minute (unhealthy)").as_deref(),
+            Some("unhealthy")
+        );
+        assert_eq!(
+            health_from_status("Up 5 seconds (health: starting)").as_deref(),
+            Some("starting")
+        );
+        assert_eq!(health_from_status("Up 3 hours"), None);
+        assert_eq!(health_from_status("Exited (0) 2 minutes ago"), None);
+    }
+
+    #[test]
+    fn parses_http_image_list_items() {
+        let item: Value = serde_json::from_str(
+            r#"{
+                "Id": "sha256:img",
+                "RepoTags": ["nginx:latest", "nginx:1"],
+                "RepoDigests": ["nginx@sha256:abc"],
+                "Created": 1700000000,
+                "Size": 142000000
+            }"#,
+        )
+        .unwrap();
+        let image = parse_image_http(&item);
+        assert_eq!(image.id, "sha256:img");
+        assert_eq!(image.repo_tags.len(), 2);
+        assert_eq!(image.created, "2023-11-14T22:13:20Z");
+        assert_eq!(image.size, 142_000_000);
+
+        let dangling: Value = serde_json::from_str(
+            r#"{"Id":"sha256:d","RepoTags":null,"RepoDigests":[],"Created":0,"Size":1}"#,
+        )
+        .unwrap();
+        assert!(parse_image_http(&dangling).repo_tags.is_empty());
+    }
+
+    #[test]
+    fn parses_http_format_snapshot_sections() {
+        let stdout = concat!(
+            "@@FORMAT:http\n",
+            "@@ENGINE:ok\n{\"ServerVersion\":\"29.10.2\"}\n",
+            "@@CONTAINERS:ok\n[{\"Id\":\"abc123\",\"Names\":[\"/web\"],\"Image\":\"nginx\",",
+            "\"State\":\"running\",\"Status\":\"Up 1 hour (healthy)\",\"Labels\":{},\"Ports\":[]}]\n",
+            "@@IMAGES:ok\n[{\"Id\":\"sha256:img\",\"RepoTags\":[\"nginx:latest\"],",
+            "\"RepoDigests\":[],\"Created\":1700000000,\"Size\":123}]\n",
+            "@@VOLUMES:ok\n{\"Volumes\":null,\"Warnings\":null}\n",
+            "@@NETWORKS:ok\n[{\"Id\":\"n1\",\"Name\":\"bridge\",\"Driver\":\"bridge\",",
+            "\"Scope\":\"local\",\"Internal\":false,\"Containers\":{}}]\n",
+        );
+
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("http snapshot should parse");
+
+        assert!(snapshot.engine.available);
+        assert_eq!(snapshot.containers.len(), 1);
+        assert_eq!(snapshot.containers[0].name, "web");
+        assert_eq!(snapshot.containers[0].health.as_deref(), Some("healthy"));
+        assert_eq!(snapshot.images.len(), 1);
+        assert_eq!(snapshot.images[0].created, "2023-11-14T22:13:20Z");
+        assert!(snapshot.volumes.is_empty());
+        assert_eq!(snapshot.networks.len(), 1);
+    }
+
+    #[test]
+    fn http_snapshot_rejects_malformed_volume_response() {
+        let stdout = concat!(
+            "@@FORMAT:http\n",
+            "@@ENGINE:ok\n{\"ServerVersion\":\"29.10.2\"}\n",
+            "@@CONTAINERS:ok\n[]\n",
+            "@@IMAGES:ok\n[]\n",
+            "@@VOLUMES:ok\n{\"Warnings\":null}\n",
+            "@@NETWORKS:ok\n[]\n",
+        );
+
+        let error = parse_snapshot("Ubuntu", stdout).expect_err("missing Volumes must surface");
+
+        assert_eq!(error.kind, DockerErrorKind::Parse);
     }
 }

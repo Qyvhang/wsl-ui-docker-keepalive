@@ -235,6 +235,38 @@ export function HelpDialog({ onClose }: HelpDialogProps) {
               </div>
             </HelpSection>
 
+            {/* Docker */}
+            <HelpSection
+              title={t('docker.title')}
+              icon={<ContainerIcon size="md" />}
+            >
+              <HelpItem title={t('docker.howItWorksTitle')}>
+                {t('docker.howItWorksText')}
+              </HelpItem>
+              <HelpItem title={t('docker.requirementsTitle')}>
+                {t('docker.requirementsText')}
+              </HelpItem>
+              <HelpItem title={t('docker.noPasswordTitle')}>
+                {t('docker.noPasswordText')}
+              </HelpItem>
+              <HelpItem title={t('docker.otherMachinesTitle')}>
+                {t('docker.otherMachinesText')}
+              </HelpItem>
+              <div className="mb-3 last:mb-0">
+                <h4 className="font-medium text-theme-text-primary mb-1">
+                  {t('docker.setupTitle')}
+                </h4>
+                <p className="text-theme-text-secondary">{t('docker.setupText')}</p>
+                <pre className="mt-2 p-3 rounded-lg bg-theme-bg-tertiary/50 font-mono text-xs text-theme-text-secondary overflow-x-auto">
+{`sudo apt-get update && sudo apt-get install -y docker.io curl
+sudo systemctl enable --now docker
+sudo usermod -aG docker $USER
+# re-enter the distribution (e.g. wsl --terminate Ubuntu) so the group applies
+docker info >/dev/null && echo OK   # should succeed without sudo`}
+                </pre>
+              </div>
+            </HelpSection>
+
             {/* Backup & Restore */}
             <HelpSection
               title={t('backupRestore.title')}

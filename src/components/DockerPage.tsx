@@ -5,7 +5,7 @@
  * labels, status dots and the same button/modal primitives.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useDistroStore } from "../store/distroStore";
@@ -169,6 +169,8 @@ export function DockerPage() {
   const [windowVisible, setWindowVisible] = useState(
     () => document.visibilityState === "visible",
   );
+  /** Last time a background refresh was requested; collapses focus/visibility bursts. */
+  const lastSilentRefreshAt = useRef(0);
 
   const distroRunning = distro !== null && runningDistros.includes(distro);
 
@@ -207,7 +209,10 @@ export function DockerPage() {
                 .getState()
                 .distributions.some((d) => d.state === "Running" && d.name === latest.distro)
             : false;
-          if (running) void latest.refresh({ silent: true });
+          if (running && Date.now() - lastSilentRefreshAt.current >= 3000) {
+            lastSilentRefreshAt.current = Date.now();
+            void latest.refresh({ silent: true });
+          }
         })
         .catch(() => undefined);
     };
@@ -219,21 +224,32 @@ export function DockerPage() {
   // containers change outside the app. It skips the `loading` flag, so buttons
   // stay enabled and no spinner flickers. Regaining focus refreshes at once;
   // becoming visible is handled by the visibility effect above, which refreshes
-  // the distro list first. Only scheduled while the selected distro is
-  // running — a refresh against a stopped distro would either start it or
-  // surface a pointless "not running" error.
+  // the distro list first. Ticks are faster while containers are running
+  // (their state is what users watch) and slower when the engine is idle.
+  // Only scheduled while the selected distro is running — a refresh against a
+  // stopped distro would either start it or surface a pointless "not running"
+  // error.
+  const hasRunningContainers = containers.some((container) => container.running);
   useEffect(() => {
     if (!distro || !distroRunning || !windowVisible) return;
     const refreshSilently = () => {
+      if (document.visibilityState !== "visible") return;
+      // `focus` and `visibilitychange` can fire together; collapse the burst.
+      const now = Date.now();
+      if (now - lastSilentRefreshAt.current < 3000) return;
+      lastSilentRefreshAt.current = now;
       void useDockerStore.getState().refresh({ silent: true });
     };
-    const timer = window.setInterval(refreshSilently, 10000);
+    const timer = window.setInterval(
+      refreshSilently,
+      hasRunningContainers ? 10000 : 30000,
+    );
     window.addEventListener("focus", refreshSilently);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", refreshSilently);
     };
-  }, [distro, distroRunning, windowVisible]);
+  }, [distro, distroRunning, windowVisible, hasRunningContainers]);
 
   // A dialog opened against the previous distro must not stay open after the
   // selection changes; the resources it names belong to another engine.
@@ -251,7 +267,6 @@ export function DockerPage() {
   // polled. The stream stops when the tab changes, the window is hidden,
   // nothing is running, the distro changes, or the Docker window closes
   // (Rust kills the process).
-  const hasRunningContainers = containers.some((container) => container.running);
   const statsDistro =
     distro &&
     distroRunning &&
@@ -269,16 +284,33 @@ export function DockerPage() {
     // an earlier start finishes after its stop arrived, the Rust side discards
     // it instead of letting it replace the current stream.
     const session = nextStatsSession();
-    const onStats = (sample: DockerContainerStats) => {
-      if (disposed) return;
+    // `docker stats` emits one line per container in a burst each second;
+    // coalesce a burst into a single state update (and therefore a single
+    // render) instead of one render per container per second.
+    const pending = new Map<string, DockerContainerStats>();
+    let flushTimer: number | null = null;
+    const flush = () => {
+      flushTimer = null;
+      if (disposed || pending.size === 0) return;
+      const batch = Array.from(pending.values());
+      pending.clear();
       setStatsByContainer((previous) => {
         const next = Object.create(null) as Record<string, DockerContainerStats>;
         Object.assign(next, previous);
-        next[sample.id] = sample;
-        // Older Docker versions can report the name instead of the ID.
-        if (sample.name) next[sample.name] = sample;
+        for (const sample of batch) {
+          next[sample.id] = sample;
+          // Older Docker versions can report the name instead of the ID.
+          if (sample.name) next[sample.name] = sample;
+        }
         return next;
       });
+    };
+    const onStats = (sample: DockerContainerStats) => {
+      if (disposed) return;
+      pending.set(sample.id, sample);
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(flush, 150);
+      }
     };
 
     dockerService.startStats(statsDistro, session, onStats).catch((error) => {
@@ -287,6 +319,7 @@ export function DockerPage() {
     });
     return () => {
       disposed = true;
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
       void dockerService.stopStats(statsDistro, session).catch(() => undefined);
     };
   }, [statsDistro]);

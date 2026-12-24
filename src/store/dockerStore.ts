@@ -38,7 +38,6 @@ export interface DockerStore {
   errorOrigin: "refresh" | "action" | null;
   /** Key of the action currently running (e.g. `container:stop:<id>`). */
   pendingAction: string | null;
-  loadedAt: number | null;
   /** Internal owner id of the running action; guards against key collisions. */
   pendingOwner: number;
   /** Internal token of the refresh currently in flight (0 when idle). */
@@ -121,7 +120,6 @@ export const useDockerStore = create<DockerStore>((set, get) => {
     error: null,
     errorOrigin: null,
     pendingAction: null,
-    loadedAt: null,
     pendingOwner: 0,
     refreshInFlightToken: 0,
 
@@ -140,7 +138,6 @@ export const useDockerStore = create<DockerStore>((set, get) => {
         ...emptyResources(),
         error: null,
         errorOrigin: null,
-        loadedAt: null,
         loading: false,
         // An action bound to the previous distro can no longer apply to this
         // selection, so it must not block actions on the new one.
@@ -176,7 +173,6 @@ export const useDockerStore = create<DockerStore>((set, get) => {
             engine: snapshot.engine,
             ...emptyResources(),
             loading: false,
-            loadedAt: Date.now(),
             // A silent success clears only stale refresh errors, never an
             // action error the user has not seen yet.
             ...(silent && state.errorOrigin === "refresh"
@@ -193,7 +189,6 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           volumes: snapshot.volumes,
           networks: snapshot.networks,
           loading: false,
-          loadedAt: Date.now(),
           ...(silent && state.errorOrigin === "refresh"
             ? { error: null, errorOrigin: null }
             : {}),

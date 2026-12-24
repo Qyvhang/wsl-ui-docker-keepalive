@@ -35,15 +35,9 @@ export interface DockerContainer {
   id: string;
   name: string;
   image: string;
-  imageId: string;
-  command: string;
-  created: string;
   state: string;
   running: boolean;
   health: string | null;
-  restartPolicy: string;
-  startedAt: string | null;
-  finishedAt: string | null;
   composeProject: string | null;
   composeService: string | null;
   ports: DockerPortBinding[];
@@ -55,8 +49,6 @@ export interface DockerImage {
   repoDigests: string[];
   created: string;
   size: number;
-  architecture: string;
-  os: string;
 }
 
 export interface DockerVolume {
@@ -105,4 +97,4 @@ export interface DockerContainerStats {
   memoryPercent: number;
 }
 
-export type ContainerActionName = "start" | "stop" | "restart" | "kill" | "remove" | "unpause";
+export type ContainerActionName = "start" | "stop" | "restart" | "remove" | "unpause";

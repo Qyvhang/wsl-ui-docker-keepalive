@@ -17,14 +17,16 @@ export function DockerWindow() {
   useLocaleSync({ ensureSettings: true });
   const fetchDistros = useDistroStore((s) => s.fetchDistros);
 
-  // This window does not render App, so keep its distro list fresh itself:
-  // keep polling and applying `distro-state-changed` even while it is not
-  // focused, otherwise a card click for a newly started distro arrives before
-  // the list catches up.
+  // This window does not render App, so keep its distro list fresh itself.
+  // The 5s poll only ticks while the window is visible (a hidden window still
+  // gets `distro-state-changed` events, and the card-selection handler
+  // refreshes the list before applying a distro anyway).
   useEffect(() => {
     const refresh = () => void fetchDistros(true);
     refresh();
-    const timer = window.setInterval(refresh, 5000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 5000);
     window.addEventListener("focus", refresh);
     // `visibilitychange` fires on both hide and show; only the show direction
     // needs an immediate list refresh.
