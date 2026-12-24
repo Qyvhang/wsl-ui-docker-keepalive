@@ -124,7 +124,8 @@
     "images": "이미지",
     "volumes": "볼륨",
     "networks": "네트워크",
-    "stacks": "Stacks"
+    "stacks": "Stacks",
+    "engine": "Engine"
   },
   "state": {
     "running": "실행 중",
@@ -273,5 +274,56 @@
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
     "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+  },
+  "engineConfig": {
+    "title": "daemon.json",
+    "saved": "Saved",
+    "saving": "Saving…",
+    "save": "Save",
+    "apply": "Apply (restart Docker)",
+    "applyNote": "Saving does not restart Docker. Apply restarts dockerd, which stops every running container in this distribution.",
+    "dataRootWarning": "Changing data-root moves where Docker keeps images, containers and volumes: existing data stays in the old directory and becomes invisible until you migrate it.",
+    "applyTitle": "Restart Docker in {{distro}}?",
+    "applyWarning": "Restarting dockerd stops every running container in this distribution now.",
+    "applyContainers": "These running containers will stop ({{count}}):",
+    "applyNoContainers": "No running containers will be affected.",
+    "typeDistro": "Type {{distro}} to confirm",
+    "confirmApply": "Restart Docker",
+    "restarting": "Restarting…",
+    "restartedTitle": "Docker restarted",
+    "restartedMessage": "Docker in {{distro}} was restarted.",
+    "loginTitle": "Registry login",
+    "loginNote": "The password is sent to docker login on stdin. The app does not store it and clears the field after the attempt.",
+    "registry": "Registry",
+    "username": "Username",
+    "password": "Password",
+    "login": "Log in",
+    "loggingIn": "Signing in…",
+    "loginOk": "Login succeeded.",
+    "preset": {
+      "mirrors": "Registry mirrors",
+      "insecure": "Insecure registries",
+      "log": "Log rotation",
+      "liveRestore": "Live restore"
+    }
+  },
+  "disk": {
+    "title": "Disk usage",
+    "refresh": "Refresh",
+    "kind": {
+      "images": "Images",
+      "containers": "Containers",
+      "volumes": "Volumes",
+      "buildCache": "Build cache"
+    },
+    "reclaimable": "{{value}} reclaimable",
+    "total": "Total {{size}}, {{reclaimable}} reclaimable",
+    "empty": "Use Refresh to read the disk usage.",
+    "pruneAll": "All unused images (-a)",
+    "pruneVolumes": "Include volumes (--volumes)",
+    "prune": "Prune",
+    "pruneDone": "System pruned",
+    "pruneConfirmTitle": "Prune unused data",
+    "pruneConfirmMessage": "Remove stopped containers, unused networks, dangling images and build cache? With -a every unused image is removed, and --volumes also removes unused volumes."
   }
 }

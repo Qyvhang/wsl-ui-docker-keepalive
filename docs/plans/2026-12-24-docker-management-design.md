@@ -1,6 +1,6 @@
 # Docker Management Extension — Design Document
 
-Status: reviewed 2026-12-24 — decisions D1–D4 resolved (see §12), corrections logged in §13. Ready for PR-1.
+Status: reviewed 2026-12-24 — decisions D1–D4 resolved (§12); design corrections §14; PR-1 create-path review and fixes §13.
 Branch base: `feat/docker-ui` (PR #6). Nothing here lands before PR #6 is merged; each phase is its own branch + PR from `dev`.
 Related: `src-tauri/src/docker.rs`, `src/components/DockerPage.tsx`, `src/store/dockerStore.ts`, `docs/USER-GUIDE.md#docker-containers`, `docs/TROUBLESHOOTING.md` Issue #35, Help → Docker.
 
@@ -47,28 +47,34 @@ PR-1 is the largest but the most mechanical; PR-2 is the most valuable for "编�
 pub struct ContainerCreateSpec {
     pub image: String,                 // required, existing validate_image
     pub name: String,                  // ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$
-    pub restart: Option<RestartPolicy>,// no | always | unless-stopped | on-failure[:max]
+    pub restart: Option<String>,       // no | always | unless-stopped | on-failure[:max]
     pub ports: Vec<PortSpec>,          // host_ip?, host_port?, container_port, protocol
     pub mounts: Vec<MountSpec>,        // source, target, read_only, kind: bind|volume|tmpfs
     pub env: Vec<EnvSpec>,             // key: ^[A-Za-z_][A-Za-z0-9_]*$, value: free text
-    pub env_files: Vec<String>,        // parsed but unused in v1: the UI rejects it (see §11)
     pub networks: Vec<String>,         // network names/ids, validated
     pub network_aliases: Vec<String>,
     pub labels: Vec<EnvSpec>,          // reuse key/value shape
-    pub command: Vec<String>,          // becomes `-- <args>`; first element may not start with '-'
+    pub command: Vec<String>,          // becomes `-- <args>`; empty words are refused
     pub entrypoint: Option<String>,
-    pub working_dir: Option<String>,
+    pub working_dir: Option<String>,   // absolute, no `..`
     pub user: Option<String>,          // uid | uid:gid | name[:group]
     pub hostname: Option<String>,
-    pub memory: Option<String>,        // ^\d+(\.\d+)?[bkKMGT]?[bB]$  e.g. 512m
+    pub memory: Option<String>,        // 512m / 1g / 8k / plain bytes
     pub memory_reservation: Option<String>,
-    pub cpus: Option<String>,          // ^\d+(\.\d+)?$  e.g. 1.5
-    pub cpuset: Option<String>,        // ^[0-9,-]+$
-    pub privileged: bool,              // default false; confirm dialog when true
-    pub auto_pull: bool,               // --pull missing
+    pub cpus: Option<String>,          // 1.5
+    pub cpuset: Option<String>,        // 0-3, 0,2
+    pub privileged: bool,              // default false; second click confirms
     pub publish_all: bool,             // -P
+    pub pull_always: bool,             // --pull always, off by default
 }
 ```
+
+Two corrections against the first draft of this document, both landed in code:
+the flag is `pull_always` / `--pull always` (ask the registry for a newer image)
+rather than `--pull missing`, and it is off by default so an offline machine can
+still create from a local image. `env_files` was dropped instead of carried as an
+unused field — the env section states plainly that values are visible in the
+distro's process list, which is the part the user can act on today.
 
 The command is built by a pure function so it can be unit-tested without WSL:
 
@@ -268,6 +274,92 @@ Still open, to settle during implementation:
 - Whether `--env-file` support lands in PR-1 (the field and the warning exist; the picker would need a way to reference a file inside the distro).
 - Whether Stacks is a fifth tab or a grouping inside Containers — depends on how much the Compose view needs on screen (services, status, log tail, file editor). Prototype as a fifth tab, collapse if the header runs out of room at 960px.
 
-## 13. Review log
+## 13. Post-implementation review (PR-1 first increment)
+
+A second review pass on the create path found defects this document had implicitly
+promised against. All fixed, each with a test:
+
+- **Secrets reached the debug log.** `execute_with_timeout` logs the whole argv and
+  `redact_secrets_for_log` only recognised the `echo … | sudo -S` shape, so
+  `-e DB_PASSWORD=…` was written verbatim to the log file that users attach to bug
+  reports (GH #150 precedent). Redaction moved to `utils::redact_argv_for_log`,
+  which sees the preceding `-e`/`--env` flag and masks credential-shaped keys, and
+  the Docker preview now shares the same `looks_secret` predicate — the screen and
+  the log cannot disagree about what is a secret.
+- **A missing key shipped.** `create.privilegedHint` was referenced in the dialog
+  and absent from all 15 files, so the privileged checkbox rendered the literal
+  key. Locale-vs-locale parity cannot see this class, so the parity suite gained a
+  usage-vs-`en` check that extracts literal `t("…")` keys from the Docker files and
+  requires each to exist. Verified by mutation: removing the key from `en` turns it
+  red.
+- **IPv6 host IPs produced an unparseable mapping** (`-p ::1:8080:80/tcp`); Docker
+  needs brackets. Emitted as `[::1]:…` now, and the preview stops quoting it.
+- **An empty command row was accepted**, producing `-- ''`: a container that cannot
+  start, that still holds the requested name so the retry fails with a conflict.
+  The builder refuses empty words and the form no longer sends blank rows.
+- **`,` or `=` in a bind path could change the mount's meaning**, because those are
+  the separators inside `--mount`; refused outright instead.
+- **The element cap was unreachable** (the per-collection bounds allow 764 of 800),
+  and the real ceiling is the 32,767-character Windows command line. Added a byte
+  budget with an actionable message.
+- **The preview could be stale while a newer request was in flight**, and the
+  submit button's enabled state is derived from it — so the form could offer a
+  command it no longer meant. The effect clears the result immediately and pending
+  counts as un-submittable; the dialog also stops showing an "invalid container
+  name: ''" error before the user has typed anything, and blank rows no longer
+  disable Create.
+- **Port fields coerced silently**: `abc` became `NaN` → `null` → "no host port",
+  letting Docker assign a random one with no signal. Now validated in the row with
+  an inline error; serde-level rejections (`invalid type`, `unknown field`) map to
+  `invalidArgument` instead of `commandFailed`.
+- Switching a mount to tmpfs clears its source (the field is disabled afterwards,
+  so a leftover value was an unfixable error), the dialog cannot be dismissed while
+  a create is running, privileged stays visible as a badge when Advanced collapses,
+  and validation now runs before the distro check so a bad form reports the field.
+
+## 14. Audit of the compose / engine / stream code (2026-12-24)
+
+The work that added `docker_container_update/rename/console`, the pull and log
+streams, the compose command set and the engine configuration commands was
+reviewed against this document. It matches the design in the places that matter:
+compose availability is detected inside the snapshot, files are written through
+`exec_program_with_stdin` with argv (never a shell string), `daemon.json` lands as
+temp file + `mv` as root, the registry password travels on stdin only and is
+cleared from the form on success and failure, the restart action lists the running
+containers and needs the distro name typed, and every stream reuses the
+`StartGuard` / generation / epoch protocol from stats.
+
+Four defects were found and fixed:
+
+- **`docker pull --progress plain` is not a real command.** `docker pull` accepts
+  `-a`, `--platform` and `-q` only; the extra flag would have failed *every* pull
+  with an unknown-flag error. Removed — both pipes are already drained, which is
+  what makes the progress reliable.
+- **Compose detection cost two process spawns on every refresh**, on the very path
+  (HTTP fast path) that exists to avoid spawning the CLI. Detection is now free —
+  installed plugin paths plus a builtin `command -v` for v1 — and the real probe
+  runs only when those cannot answer (snap or custom plugin dir) or when the cached
+  version is older than ten minutes. Verified against the script shim in all three
+  shapes: `v2<TAB>2.29.1`, `v2`, and empty.
+- **Streamed log lines were uncapped.** The frontend ring buffers limit the number
+  of lines, but a container can emit one enormous line, and that single retained
+  line is the memory problem. Each line is now truncated at 8 KiB on a character
+  boundary at the source, so neither pipe can push an unbounded payload over IPC.
+- **A create that pulls an image used the default command timeout**, so a slow
+  download would surface as a generic failure that looks like a rejected form.
+  `docker run` now runs with the compose-length budget.
+
+Also corrected: `compose_action` concatenated stdout and stderr without a
+separator, gluing the last output row to the first warning.
+
+Not changed, with reasons: `engine_restart` still uses `exec_as_root` with a fixed
+`systemctl … || service …` string — there is no user input in it and splitting it
+into two argv calls would double the spawns for no safety gain; the Stacks tab
+still derives `legacy` from the snapshot rather than a user toggle; log/pull
+streams keep line-count caps in the frontend and byte caps in Rust rather than
+introducing a second budget mechanism.
+
+
+## 15. Design review log (earliest pass, before any code)
 
 - 2026-12-24 review pass corrected four things in this document: `docker system df` **does** support `--format json` (verified against the current Docker CLI reference), so the table parse is a fallback rather than the only path, and the API payload is called out as a different shape; `docker pull` has **no** `--progress`/`--format` flag (verified), so progress comes from the API stream with a text-parsing fallback that drains **both** pipes; the parity test is scoped to `docker.json` because measured drift exists in `actions`/`dialogs`/`install`/`settings` (eleven keys across 14 locales, one stale key); and "Duplicate as new container" now has a real command (`docker_container_inspect`) instead of a passing mention. Added from the same pass: streams must not hold `pendingAction`, prune must reuse the existing confirmation flow with `system df -v` as its data source, non-systemd dockerd needs its own error class, and the `ps`-visibility of `-e` values gets a UI warning.

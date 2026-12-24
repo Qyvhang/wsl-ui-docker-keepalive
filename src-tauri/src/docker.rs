@@ -3852,6 +3852,229 @@ pub async fn docker_compose_logs_start(
     .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
 }
 
+// ==================== Engine configuration ====================
+
+const DAEMON_JSON: &str = "/etc/docker/daemon.json";
+const DAEMON_JSON_TMP: &str = "/etc/docker/daemon.json.wsl-ui-tmp";
+
+fn engine_config_get(distro: &str) -> Result<String, DockerError> {
+    validate_distro(distro)?;
+    ensure_distro_running(distro)?;
+    // /etc/docker is root-owned; read as root without a shell.
+    let output = wsl_executor()
+        .exec_program_with_stdin(distro, None, "cat", &["--", DAEMON_JSON], &[], true, 30)
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if output.success {
+        return Ok(output.stdout);
+    }
+    let combined = format!("{}{}", output.stderr, output.stdout).to_lowercase();
+    if combined.contains("no such file") || combined.contains("cannot open") {
+        // A missing daemon.json is Docker's default configuration.
+        return Ok(String::new());
+    }
+    Err(classify_failure(distro, &output.stderr, &output.stdout))
+}
+
+fn validate_daemon_json(content: &str) -> Result<(), DockerError> {
+    if content.trim().is_empty() {
+        return Ok(());
+    }
+    let value: Value = serde_json::from_str(content).map_err(|error| {
+        DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            format!("daemon.json is not valid JSON: {}", error),
+        )
+    })?;
+    if !value.is_object() {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            "daemon.json must contain a JSON object",
+        ));
+    }
+    Ok(())
+}
+
+fn engine_config_save(distro: &str, content: &str) -> Result<(), DockerError> {
+    validate_distro(distro)?;
+    if content.len() > 256 * 1024 {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            "daemon.json is too large",
+        ));
+    }
+    validate_daemon_json(content)?;
+    ensure_distro_running(distro)?;
+    let body = if content.trim().is_empty() {
+        "{}"
+    } else {
+        content
+    };
+    engine_config_write(distro, body)
+}
+
+fn engine_config_write(distro: &str, body: &str) -> Result<(), DockerError> {
+    let mkdir = wsl_executor()
+        .exec_program_with_stdin(distro, None, "mkdir", &["-p", "--", "/etc/docker"], &[], true, 30)
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if !mkdir.success {
+        return Err(classify_failure(distro, &mkdir.stderr, &mkdir.stdout));
+    }
+    let mut lined = body.to_string();
+    if !lined.ends_with('\n') {
+        lined.push('\n');
+    }
+    let write = wsl_executor()
+        .exec_program_with_stdin(
+            distro,
+            None,
+            "tee",
+            &["--", DAEMON_JSON_TMP],
+            lined.as_bytes(),
+            true,
+            30,
+        )
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if !write.success {
+        return Err(classify_failure(distro, &write.stderr, &write.stdout));
+    }
+    let rename = wsl_executor()
+        .exec_program_with_stdin(
+            distro,
+            None,
+            "mv",
+            &["-f", "--", DAEMON_JSON_TMP, DAEMON_JSON],
+            &[],
+            true,
+            30,
+        )
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if !rename.success {
+        return Err(classify_failure(distro, &rename.stderr, &rename.stdout));
+    }
+    Ok(())
+}
+
+fn engine_restart(distro: &str) -> Result<String, DockerError> {
+    validate_distro(distro)?;
+    ensure_distro_running(distro)?;
+    // Fixed script: systemd first, then the SysV service wrapper. Distributions
+    // that start dockerd by hand have neither; the message says so.
+    let output = wsl_executor()
+        .exec_as_root(
+            distro,
+            None,
+            "systemctl restart docker 2>&1 || service docker restart 2>&1",
+        )
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if !output.success {
+        return Err(DockerError::new(
+            DockerErrorKind::CommandFailed,
+            format!(
+                "could not restart the Docker service in '{}' (is dockerd managed by systemd or the service wrapper?): {}",
+                distro,
+                format!("{}{}", output.stderr, output.stdout).trim()
+            ),
+        ));
+    }
+    Ok(output.stdout.trim().to_string())
+}
+
+// ==================== Registry login ====================
+
+fn validate_registry(value: &str) -> Result<(), DockerError> {
+    let valid = !value.is_empty()
+        && value.len() <= 255
+        && !value.starts_with('-')
+        && !value
+            .chars()
+            .any(|c| (c as u32) < 0x20 || (c as u32) == 0x7f)
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '/'));
+    if !valid {
+        return Err(invalid("registry", value));
+    }
+    Ok(())
+}
+
+fn registry_login(
+    distro: &str,
+    registry: &str,
+    username: &str,
+    password: &str,
+) -> Result<String, DockerError> {
+    validate_distro(distro)?;
+    validate_registry(registry)?;
+    validate_option_value(username, "username", 256)?;
+    if password.is_empty() {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            "a password is required",
+        ));
+    }
+    if password.len() > 8 * 1024 {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            "the password is too long",
+        ));
+    }
+    ensure_distro_running(distro)?;
+    let mut stdin = Vec::with_capacity(password.len() + 1);
+    stdin.extend_from_slice(password.as_bytes());
+    stdin.push(b'\n');
+    let args = ["login", "--username", username, "--password-stdin", registry];
+    let output = wsl_executor()
+        .exec_program_with_stdin(distro, None, "docker", &args, &stdin, false, 60)
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if !output.success {
+        let error = classify_failure(distro, &output.stderr, &output.stdout);
+        // The credential never goes onto argv, and it must not come back in an
+        // error message either.
+        let message = error.message.replace(password, "***");
+        return Err(DockerError::new(error.kind, message));
+    }
+    Ok(output.stdout.trim().to_string())
+}
+
+// ==================== Compose / engine commands ====================
+
+#[tauri::command]
+pub async fn docker_engine_config_get(distro: String) -> Result<String, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || engine_config_get(&distro))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_engine_config_save(distro: String, content: String) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || engine_config_save(&distro, &content))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_engine_restart(distro: String) -> Result<String, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || engine_restart(&distro))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_registry_login(
+    distro: String,
+    registry: String,
+    username: String,
+    password: String,
+) -> Result<String, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || registry_login(&distro, &registry, &username, &password))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
 // ==================== Tests ====================
 
 #[cfg(test)]
@@ -4991,11 +5214,17 @@ mod tests {
     }
 
     #[test]
-    fn compose_project_name_validation() {
+    fn compose_project_and_daemon_json_validation() {
         assert!(validate_compose_project("site").is_ok());
         assert!(validate_compose_project("MySite").is_err());
         assert!(validate_compose_project("../x").is_err());
         assert!(validate_compose_project("-site").is_err());
+        assert!(validate_daemon_json("{\"log-driver\":\"json-file\"}").is_ok());
+        assert!(validate_daemon_json("[]").is_err());
+        assert!(validate_daemon_json("{").is_err());
+        assert!(validate_daemon_json("").is_ok());
+        assert!(validate_registry("registry.example.com:5000").is_ok());
+        assert!(validate_registry("-x").is_err());
     }
 
     #[test]

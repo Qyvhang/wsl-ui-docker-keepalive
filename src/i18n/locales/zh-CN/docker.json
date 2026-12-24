@@ -124,7 +124,8 @@
     "images": "镜像",
     "volumes": "数据卷",
     "networks": "网络",
-    "stacks": "编排"
+    "stacks": "编排",
+    "engine": "引擎"
   },
   "state": {
     "running": "运行中",
@@ -273,5 +274,56 @@
     "logsEmpty": "还没有日志输出。",
     "deleteTitle": "删除编排",
     "deleteMessage": "停止编排 \"{{project}}\" 并删除它的 Compose 文件？容器和网络会被移除，命名卷保留。"
+  },
+  "engineConfig": {
+    "title": "daemon.json",
+    "saved": "已保存",
+    "saving": "保存中…",
+    "save": "保存",
+    "apply": "应用（重启 Docker）",
+    "applyNote": "保存不会重启 Docker。应用会重启 dockerd，该发行版内所有运行中的容器都会停止。",
+    "dataRootWarning": "修改 data-root 会改变 Docker 存放镜像、容器和卷的位置：旧数据仍留在原目录，迁移前不可见。",
+    "applyTitle": "重启 {{distro}} 中的 Docker？",
+    "applyWarning": "重启 dockerd 会立即停止该发行版内所有运行中的容器。",
+    "applyContainers": "以下运行中的容器会停止（{{count}} 个）：",
+    "applyNoContainers": "没有运行中的容器受影响。",
+    "typeDistro": "输入 {{distro}} 以确认",
+    "confirmApply": "重启 Docker",
+    "restarting": "重启中…",
+    "restartedTitle": "Docker 已重启",
+    "restartedMessage": "{{distro}} 中的 Docker 已重启。",
+    "loginTitle": "镜像仓库登录",
+    "loginNote": "密码通过 stdin 传给 docker login；应用不保存密码，尝试结束后会清空输入框。",
+    "registry": "仓库地址",
+    "username": "用户名",
+    "password": "密码",
+    "login": "登录",
+    "loggingIn": "登录中…",
+    "loginOk": "登录成功。",
+    "preset": {
+      "mirrors": "镜像加速",
+      "insecure": "不安全的仓库",
+      "log": "日志轮转",
+      "liveRestore": "live-restore"
+    }
+  },
+  "disk": {
+    "title": "磁盘占用",
+    "refresh": "刷新",
+    "kind": {
+      "images": "镜像",
+      "containers": "容器",
+      "volumes": "数据卷",
+      "buildCache": "构建缓存"
+    },
+    "reclaimable": "可回收 {{value}}",
+    "total": "合计 {{size}}，可回收 {{reclaimable}}",
+    "empty": "点击刷新读取磁盘占用。",
+    "pruneAll": "全部未使用镜像 (-a)",
+    "pruneVolumes": "包含数据卷 (--volumes)",
+    "prune": "清理",
+    "pruneDone": "已清理系统",
+    "pruneConfirmTitle": "清理无用数据",
+    "pruneConfirmMessage": "将移除已停止的容器、未使用的网络、悬空镜像和构建缓存；带 -a 会移除所有未使用镜像，--volumes 还会移除未使用的数据卷。"
   }
 }

@@ -1682,6 +1682,41 @@ A distribution whose engine is unreachable is polled every two minutes instead o
 
 ---
 
+## Issue #36: Creating a container fails, or the name stays taken after a failed create
+
+### Symptoms
+- The Create container dialog shows an error under the command preview (for example `invalid bind source: 'srv/app'`, `invalid container port: '0'`, `too much command text`) and the **Create** button stays disabled.
+- A create fails with something like `executable file not found` from Docker, and a retry then fails with `Conflict. The container name '/web' is already in use`.
+- A container starts but a mounted path appears empty, even though the folder exists on Windows.
+
+### Root Cause
+The form is translated into a single `docker run` argument vector, and the app refuses to run anything it cannot express safely:
+- values that start with `-` would be read as further Docker options, so they are rejected in name, path, user and size fields (arguments after `--` are exempt, because the CLI stops parsing options there);
+- mount paths cannot contain `,` or `=` — those are the separators inside `--mount type=bind,source=…,target=…`;
+- an IPv6 host address has to be bracketed (`[::1]:8080:80/tcp`) or the CLI splits it on the wrong colons;
+- the whole command must fit the Windows command-line limit, so a form carrying hundreds of long environment values is refused with a byte-based message instead of failing inside `CreateProcess`.
+
+The empty-mount and name-conflict cases come from the same source: a container that was created but could not start still holds its name, and `docker run` is not `--rm`. A mounted folder that exists on Windows is not automatically the same path inside the distribution: from WSL it lives under `/mnt/c/…`.
+
+### Diagnosis
+- Read the message under **Command preview** — it is produced by the same code that builds the command, so it names the field that is wrong.
+- `docker ps -a` (or the Containers tab) for a stopped container holding the name.
+- Inside the distribution: `ls /mnt/c/<path>` to confirm the bind source actually exists there.
+
+### Solution
+Fix the named field and retry; if the name is held by a container that never started, delete that container from the Containers tab first. The app deliberately does not pass `--rm`, so a failed create stays visible and deletable rather than vanishing. For bind mounts, use the in-distro path (`/mnt/c/Users/you/project`), not the Windows one (`C:\Users\you\project`).
+
+### Files Changed
+- `src-tauri/src/docker.rs`: `build_create_args` and its validators, with the injection matrix and boundary tests.
+- `src/components/DockerPage.tsx`: create dialog, inline port errors, per-field messages surfaced from the backend.
+- `src/services/dockerService.ts`: argument-deserialisation failures now report as `invalidArgument` rather than `commandFailed`.
+
+### Related
+- Design: `docs/plans/2026-12-24-docker-management-design.md` §5.1.
+- In-app: **Help → Docker**.
+
+---
+
 ## Template for New Issues
 
 ```markdown

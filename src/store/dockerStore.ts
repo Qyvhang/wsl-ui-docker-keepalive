@@ -28,7 +28,7 @@ import type {
   NetworkCreateSpec,
 } from "../types/docker";
 
-export type DockerTab = "containers" | "images" | "volumes" | "networks" | "stacks";
+export type DockerTab = "containers" | "images" | "volumes" | "networks" | "stacks" | "engine";
 
 export interface DockerStore {
   distro: string | null;

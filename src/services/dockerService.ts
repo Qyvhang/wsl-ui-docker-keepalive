@@ -237,6 +237,18 @@ export const dockerService = {
     });
   },
 
+  // ==================== Engine configuration ====================
+
+  engineConfigGet: (distro: string) => call<string>("docker_engine_config_get", { distro }),
+
+  engineConfigSave: (distro: string, content: string) =>
+    call<void>("docker_engine_config_save", { distro, content }),
+
+  engineRestart: (distro: string) => call<string>("docker_engine_restart", { distro }),
+
+  registryLogin: (distro: string, registry: string, username: string, password: string) =>
+    call<string>("docker_registry_login", { distro, registry, username, password }),
+
   removeImage: (distro: string, id: string, force = false) =>
     call<void>("docker_remove_image", { distro, id, force }),
 

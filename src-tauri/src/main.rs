@@ -637,6 +637,10 @@ fn main() {
             docker::docker_compose_delete,
             docker::docker_compose_action,
             docker::docker_compose_logs_start,
+            docker::docker_engine_config_get,
+            docker::docker_engine_config_save,
+            docker::docker_engine_restart,
+            docker::docker_registry_login,
             docker::open_docker_window,
             docker::docker_window_target,
         ])

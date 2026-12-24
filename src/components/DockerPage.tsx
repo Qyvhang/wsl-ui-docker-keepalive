@@ -34,6 +34,7 @@ import { dockerService, normalizeDockerError } from "../services/dockerService";
 import { wslService } from "../services/wslService";
 import { setupCommandsFor } from "./dockerSetup";
 import { DockerComposePanel } from "./DockerComposePanel";
+import { DockerEnginePanel } from "./DockerEnginePanel";
 import { useNotificationStore } from "../store/notificationStore";
 import { Button, IconButton } from "./ui/Button";
 import { Modal } from "./ui/Modal";
@@ -77,7 +78,7 @@ interface ConfirmState {
   onConfirm: (distro: string) => void;
 }
 
-const TAB_IDS: DockerTab[] = ["containers", "images", "volumes", "networks", "stacks"];
+const TAB_IDS: DockerTab[] = ["containers", "images", "volumes", "networks", "stacks", "engine"];
 
 /**
  * Session id for stats streams (compared in Rust). Time-based so a window
@@ -1851,6 +1852,7 @@ export function DockerPage() {
     volumes: volumes.length,
     networks: networks.length,
     stacks: composeProjects.size,
+    engine: 0,
   };
 
   const tabIcon: Record<DockerTab, ReactNode> = {
@@ -1859,6 +1861,7 @@ export function DockerPage() {
     volumes: <FolderIcon size="sm" />,
     networks: <NetworkIcon size="sm" />,
     stacks: <GridIcon size="sm" />,
+    engine: <SettingsIcon size="sm" />,
   };
 
   const renderTabBar = () => (
@@ -2391,6 +2394,9 @@ export function DockerPage() {
                 onSave={composeSave}
                 onDelete={composeDelete}
               />
+            )}
+            {tab === "engine" && distro && (
+              <DockerEnginePanel distro={distro} containers={containers} busy={busy} />
             )}
           </div>
         )}
