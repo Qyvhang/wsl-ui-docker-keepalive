@@ -5,12 +5,12 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   ContainerActionName,
-  DockerContainerStats,
   DockerEngine,
   DockerError,
   DockerErrorKind,
   DockerLogs,
   DockerSnapshot,
+  StatsEvent,
 } from "../types/docker";
 
 const ERROR_KINDS: DockerErrorKind[] = [
@@ -96,13 +96,9 @@ export const dockerService = {
    * identifies this start so a stop that races the spawn only cancels the
    * stream it belongs to (the Rust side compares session ids).
    */
-  startStats: async (
-    distro: string,
-    session: number,
-    onStats: (stats: DockerContainerStats) => void,
-  ) => {
-    const channel = new Channel<DockerContainerStats>();
-    channel.onmessage = onStats;
+  startStats: async (distro: string, session: number, onEvent: (event: StatsEvent) => void) => {
+    const channel = new Channel<StatsEvent>();
+    channel.onmessage = onEvent;
     await call<void>("docker_stats_start", { distro, session, onEvent: channel });
   },
 

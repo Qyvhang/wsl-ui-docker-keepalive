@@ -9,10 +9,11 @@
 //! human-readable CLI tables. Detection is per distribution, so the same code
 //! works when several distros run their own Docker daemon.
 
-use std::collections::{HashMap, HashSet};
-use std::io::BufRead;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::{BufRead, Read};
 use std::process::Stdio;
-use std::sync::{LazyLock, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -913,15 +914,17 @@ if [ -n "$fast" ]; then
   fi
 fi
 
-errfile=$(mktemp 2>/dev/null) || errfile=""
-if [ -z "$errfile" ]; then
-  errfile="/tmp/wslui-snapshot.$$.err"
-fi
+errfile=$(mktemp 2>/dev/null) || {
+  # A predictable fallback under shared /tmp invites symlink attacks from
+  # other local users, so the CLI pipeline refuses to run without mktemp.
+  printf '@@ENGINE:err\n%s\n' "mktemp is unavailable; cannot run the Docker snapshot safely"
+  exit 0
+}
 trap 'rm -f "$errfile"' 0
 
-info=$(docker info --format '{{json .}}' 2>&1)
+info=$(docker info --format '{{json .}}' 2>"$errfile")
 if [ $? -ne 0 ]; then
-  printf '@@ENGINE:err\n%s\n' "$info"
+  printf '@@ENGINE:err\n%s\n' "$(cat "$errfile" 2>/dev/null)"
   exit 0
 fi
 printf '@@ENGINE:ok\n%s\n' "$info"
@@ -1085,6 +1088,16 @@ fn parse_volume_list(body: &str) -> Result<Vec<Value>, DockerError> {
 fn network_attachments(containers: &[Value]) -> HashMap<String, Vec<DockerNetworkContainer>> {
     let mut map: HashMap<String, Vec<DockerNetworkContainer>> = HashMap::new();
     for container in containers {
+        // Network endpoints only exist while the container holds them; a
+        // stopped container in the `all=1` list would over-report
+        // attachments compared to `docker network inspect`.
+        let running = matches!(
+            str_at(container, "/State").as_deref(),
+            Some("running") | Some("paused")
+        );
+        if !running {
+            continue;
+        }
         let Some(networks) = container
             .pointer("/NetworkSettings/Networks")
             .and_then(Value::as_object)
@@ -1337,7 +1350,20 @@ struct StatsStream {
     /// Frontend-provided session id of the start request that owns this
     /// process; stop requests name the session they cancel.
     session: u64,
+    /// Rust-side unique id per spawn. The reader thread keys its cleanup on
+    /// this (not the frontend session), so a session id reused after a
+    /// webview reload can never make a stale reader reap a healthy stream.
+    generation: u64,
     child: std::process::Child,
+}
+
+/// Message pushed through the stats channel: a sample or, when the stream
+/// died before producing any, a single classified error.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "type", content = "data")]
+pub enum StatsEvent {
+    Stats(DockerContainerStats),
+    Error(DockerError),
 }
 
 #[derive(Default)]
@@ -1346,8 +1372,10 @@ struct StatsHub {
     /// Sessions whose stop arrived before their start finished spawning; the
     /// late start consumes its entry here and discards itself. Exact ids (not
     /// a high-water mark) so session-number reuse after a webview reload can
-    /// never be suppressed.
-    cancelled: HashMap<String, HashSet<u64>>,
+    /// never be suppressed. Kept as a bounded set (oldest dropped) because a
+    /// stop for a start that errors out before registering would otherwise
+    /// leave the entry for the window's lifetime.
+    cancelled: HashMap<String, BTreeSet<u64>>,
     /// Bumped by `stop_all_stats_streams` (Docker window / app exit); a start
     /// that captured an older value belongs to a closed window and never
     /// registers.
@@ -1355,6 +1383,7 @@ struct StatsHub {
 }
 
 static STATS_HUB: LazyLock<Mutex<StatsHub>> = LazyLock::new(|| Mutex::new(StatsHub::default()));
+static STATS_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn kill_child(mut child: std::process::Child) {
     let _ = child.kill();
@@ -1371,10 +1400,18 @@ fn stop_stats_stream(distro: &str, session: u64) {
         if current == Some(session) {
             hub.streams.remove(distro)
         } else {
-            hub.cancelled
-                .entry(distro.to_string())
-                .or_default()
-                .insert(session);
+            let sessions = hub.cancelled.entry(distro.to_string()).or_default();
+            sessions.insert(session);
+            while sessions.len() > 32 {
+                // Frontend ids grow over time; drop the oldest, whose start has
+                // long since registered or failed.
+                let oldest = sessions
+                    .iter()
+                    .next()
+                    .copied()
+                    .unwrap_or_default();
+                sessions.remove(&oldest);
+            }
             None
         }
     };
@@ -1568,7 +1605,7 @@ pub async fn docker_snapshot(distro: String) -> Result<DockerSnapshot, DockerErr
 pub async fn docker_stats_start(
     distro: String,
     session: u64,
-    on_event: tauri::ipc::Channel<DockerContainerStats>,
+    on_event: tauri::ipc::Channel<StatsEvent>,
 ) -> Result<(), DockerError> {
     tokio::task::spawn_blocking(move || -> Result<(), DockerError> {
         validate_distro(&distro)?;
@@ -1594,7 +1631,7 @@ pub async fn docker_stats_start(
             .args(["stats", "--no-trunc", "--format", "{{json .}}"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|error| {
             DockerError::new(
                 DockerErrorKind::Wsl,
@@ -1608,7 +1645,19 @@ pub async fn docker_stats_start(
                 format!("docker stats in '{}' has no output pipe", distro),
             ));
         };
+        // Collect stderr so a stream that dies before its first sample can
+        // report why instead of silently yielding no numbers.
+        let stderr_text = Arc::new(Mutex::new(String::new()));
+        let stderr_join = child.stderr.take().map(|stderr| {
+            let sink = Arc::clone(&stderr_text);
+            std::thread::spawn(move || {
+                let mut text = String::new();
+                let _ = std::io::BufReader::new(stderr).read_to_string(&mut text);
+                *sink.lock().unwrap_or_else(|e| e.into_inner()) = text;
+            })
+        });
 
+        let generation = STATS_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
         // Register only if this start still owns the window and this exact
         // session was not already cancelled by a stop that raced the spawn.
         let replaced = {
@@ -1623,8 +1672,14 @@ pub async fn docker_stats_start(
                 kill_child(child);
                 return Ok(());
             }
-            hub.streams
-                .insert(distro.clone(), StatsStream { session, child })
+            hub.streams.insert(
+                distro.clone(),
+                StatsStream {
+                    session,
+                    generation,
+                    child,
+                },
+            )
         };
         if let Some(old) = replaced {
             kill_child(old.child);
@@ -1632,28 +1687,62 @@ pub async fn docker_stats_start(
 
         let stream_distro = distro.clone();
         std::thread::spawn(move || {
+            let mut saw_sample = false;
+            let mut send_failed = false;
             for line in std::io::BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let Some(stats) = parse_stats_line(&line) else {
                     continue;
                 };
-                if on_event.send(stats).is_err() {
+                saw_sample = true;
+                if on_event.send(StatsEvent::Stats(stats)).is_err() {
+                    send_failed = true;
                     break;
                 }
             }
-            // Take our own stream back (if still current) and reap it. The
-            // channel may have closed while the process is still alive, so
-            // kill it before waiting instead of blocking on an endless stream.
+            // Reap *our* stream, identified by the spawn generation so a
+            // reused session id cannot make this reader kill a newer stream.
+            // The channel may have closed while the process is still alive,
+            // so kill it before waiting instead of blocking on an endless
+            // stream.
             let leftover = {
                 let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
-                if hub.streams.get(&stream_distro).map(|s| s.session) == Some(session) {
+                if hub
+                    .streams
+                    .get(&stream_distro)
+                    .map(|stream| stream.generation)
+                    == Some(generation)
+                {
                     hub.streams.remove(&stream_distro)
                 } else {
                     None
                 }
             };
+            let owned_reap = leftover.is_some();
             if let Some(stream) = leftover {
                 kill_child(stream.child);
+            }
+            // Our stream ended on its own before any sample: surface the
+            // reason (the UI keeps showing the last known state until the
+            // next snapshot disagrees).
+            if owned_reap && !saw_sample && !send_failed {
+                if let Some(handle) = stderr_join {
+                    let _ = handle.join();
+                }
+                let message = stderr_text
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .trim()
+                    .to_string();
+                let error = if message.is_empty() {
+                    DockerError::new(
+                        DockerErrorKind::CommandFailed,
+                        format!("docker stats in '{}' produced no data", stream_distro),
+                    )
+                } else {
+                    classify_failure(&stream_distro, &message, "")
+                };
+                let _ = on_event.send(StatsEvent::Error(error));
             }
         });
 
@@ -2203,7 +2292,11 @@ mod tests {
             "@@CONTAINERS:ok\n[{\"Id\":\"abc123\",\"Names\":[\"/web\"],\"Image\":\"nginx\",",
             "\"State\":\"running\",\"Status\":\"Up 1 hour\",\"Labels\":{},\"Ports\":[],",
             "\"NetworkSettings\":{\"Networks\":{\"bridge\":{\"NetworkID\":\"n1\",",
-            "\"IPAddress\":\"172.17.0.2\",\"GlobalIPv6Address\":\"\"}}}}]\n",
+            "\"IPAddress\":\"172.17.0.2\",\"GlobalIPv6Address\":\"\"}}}},",
+            "{\"Id\":\"gone456\",\"Names\":[\"/old\"],\"Image\":\"nginx\",",
+            "\"State\":\"exited\",\"Status\":\"Exited (0) 2 hours ago\",\"Labels\":{},\"Ports\":[],",
+            "\"NetworkSettings\":{\"Networks\":{\"bridge\":{\"NetworkID\":\"n1\",",
+            "\"IPAddress\":\"\",\"GlobalIPv6Address\":\"\"}}}}]\n",
             "@@IMAGES:ok\n[]\n",
             "@@VOLUMES:ok\n{\"Volumes\":[]}\n",
             "@@NETWORKS:ok\n[{\"Id\":\"n1\",\"Name\":\"bridge\",\"Driver\":\"bridge\",",
@@ -2213,8 +2306,34 @@ mod tests {
         let snapshot = parse_snapshot("Ubuntu", stdout).expect("http snapshot should parse");
 
         let network = &snapshot.networks[0];
+        // Only the running container counts; the exited one no longer holds
+        // an endpoint (matching `docker network inspect`).
         assert_eq!(network.containers.len(), 1);
         assert_eq!(network.containers[0].name, "web");
         assert_eq!(network.containers[0].ipv4, "172.17.0.2");
+    }
+
+    #[test]
+    fn stats_events_serialize_with_type_and_data() {
+        let sample = StatsEvent::Stats(DockerContainerStats {
+            id: "abc".to_string(),
+            name: "web".to_string(),
+            cpu_percent: 1.5,
+            memory_used: 2,
+            memory_limit: 3,
+            memory_percent: 4.5,
+        });
+        let value = serde_json::to_value(&sample).unwrap();
+        assert_eq!(value["type"], "stats");
+        assert_eq!(value["data"]["cpuPercent"], 1.5);
+
+        let failure = StatsEvent::Error(DockerError::new(
+            DockerErrorKind::DaemonUnavailable,
+            "daemon gone",
+        ));
+        let value = serde_json::to_value(&failure).unwrap();
+        assert_eq!(value["type"], "error");
+        assert_eq!(value["data"]["kind"], "daemonUnavailable");
+        assert_eq!(value["data"]["message"], "daemon gone");
     }
 }

@@ -98,3 +98,8 @@ export interface DockerContainerStats {
 }
 
 export type ContainerActionName = "start" | "stop" | "restart" | "remove" | "unpause";
+
+/** One message on the stats channel: a sample, or the stream's final error. */
+export type StatsEvent =
+  | { type: "stats"; data: DockerContainerStats }
+  | { type: "error"; data: DockerError };

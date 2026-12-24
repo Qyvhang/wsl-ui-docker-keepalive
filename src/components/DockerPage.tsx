@@ -20,6 +20,7 @@ import type {
   DockerNetwork,
   DockerPortBinding,
   DockerVolume,
+  StatsEvent,
 } from "../types/docker";
 import { dockerService, normalizeDockerError } from "../services/dockerService";
 import { useNotificationStore } from "../store/notificationStore";
@@ -166,6 +167,7 @@ export function DockerPage() {
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<DockerError | null>(null);
   const [statsByContainer, setStatsByContainer] = useState<Record<string, DockerContainerStats>>({});
+  const [statsError, setStatsError] = useState<DockerError | null>(null);
   const [windowVisible, setWindowVisible] = useState(
     () => document.visibilityState === "visible",
   );
@@ -260,6 +262,7 @@ export function DockerPage() {
     setLogsError(null);
     setLogsLoading(false);
     setStatsByContainer({});
+    setStatsError(null);
   }, [distro]);
 
   // Live CPU / memory samples come from one long-lived `docker stats` stream
@@ -305,15 +308,23 @@ export function DockerPage() {
         return next;
       });
     };
-    const onStats = (sample: DockerContainerStats) => {
+    const onEvent = (event: StatsEvent) => {
       if (disposed) return;
-      pending.set(sample.id, sample);
+      if (event.type === "error") {
+        // The stream died before its first sample; show why instead of
+        // silently keeping stale numbers.
+        setStatsError(event.data);
+        return;
+      }
+      setStatsError(null);
+      pending.set(event.data.id, event.data);
       if (flushTimer === null) {
         flushTimer = window.setTimeout(flush, 150);
       }
     };
 
-    dockerService.startStats(statsDistro, session, onStats).catch((error) => {
+    setStatsError(null);
+    dockerService.startStats(statsDistro, session, onEvent).catch((error) => {
       // Stats are supplementary; keep showing the last successful sample.
       if (!disposed) console.error("[docker] stats stream failed", error);
     });
@@ -867,6 +878,23 @@ export function DockerPage() {
         {distroRunning && engine?.available && (
           <div data-testid="docker-content">
             {renderTabBar()}
+            {tab === "containers" && statsError && (
+              <div
+                className="mb-3 flex items-start gap-2 rounded-md border border-theme-status-warning/40 bg-theme-status-warning/10 px-3 py-2 text-xs"
+                role="status"
+                data-testid="docker-stats-error"
+              >
+                <WarningIcon size="sm" className="text-theme-status-warning shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <span className="font-mono uppercase tracking-wider text-theme-status-warning">
+                    {t(`errorKind.${statsError.kind}`)}
+                  </span>
+                  <span className="ml-2 text-theme-text-secondary break-words">
+                    {statsError.message}
+                  </span>
+                </div>
+              </div>
+            )}
             {tab === "containers" && renderContainers()}
             {tab === "images" && renderImages()}
             {tab === "volumes" && renderVolumes()}
