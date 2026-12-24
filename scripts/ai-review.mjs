@@ -4,29 +4,39 @@
  * Required environment:
  *   AI_BASE_URL, AI_MODEL, AI_API_KEY  - the model endpoint (e.g. DashScope compatible-mode)
  *   GITHUB_TOKEN, GITHUB_REPOSITORY, PR_NUMBER, BASE_SHA, HEAD_SHA
- * Optional: PR_TITLE, PR_BODY, AI_REVIEW_MAX_DIFF_CHARS
- *   AI_REVIEW_PREVIOUS_SHA - treat that commit as already reviewed (local runs; the
- *     value normally comes from the marker in the bot's own previous comment)
- *   AI_REVIEW_DRY_RUN - build the review scope and report what would be sent, then
- *     exit without calling the model or posting a comment
+ * Optional: PR_TITLE, PR_BODY, AI_REVIEW_MAX_DIFF_CHARS,
+ *   AI_REVIEW_PREVIOUS_SHA (review only what changed since that commit, instead of
+ *   the value recorded in the bot's own previous comment),
+ *   AI_REVIEW_DRY_RUN (build the review scope, report it, post nothing)
  *
- * How the diff is chosen, and why it matters:
+ * Why the scope is chosen the way it is — each rule here exists because of a way
+ * this bot previously reported already-fixed code as missing:
  *
- * A pull request diff grows with every push. Slicing it to a fixed budget from the
- * front therefore shows the model the *oldest* files and silently drops the newest
- * ones — which is exactly the commits that answer the previous review round. The
- * reviewer then reports those findings again, and the PR looks one round behind no
- * matter how fast it is fixed. Two rules avoid that:
+ *   1. Only the changes since the last reviewed commit are sent. A whole-branch
+ *      diff grows with every push, so a fixed budget shows the oldest files and
+ *      drops exactly the commits that answer the previous round.
+ *   2. The budget is handed out one chunk per file in rounds, and files that
+ *      arrived with an empty patch or were cut off are recorded as *unread* in the
+ *      comment marker. The next run reviews those paths first, against the whole
+ *      branch, so a change that never reached the model cannot be forgotten.
+ *   3. Findings from the previous comment are carried into the new one, together
+ *      with the current content of the files they cite. Replacing the comment
+ *      would otherwise erase an unfixed bug just because the newest push touched
+ *      unrelated files.
  *
- *   1. Only the changes since the previously reviewed commit are sent, so the
- *      budget covers the increment instead of re-sending history already reviewed.
- *   2. Whatever is left is allocated per file in rounds, and every omission is
- *      named in the prompt — an excerpt is not evidence that code is missing.
- *
- * The reviewed commit is recorded in the comment body (see HEAD_MARKER) so the next
- * run can find it.
+ * The pure parts of that logic live in ai-review-lib.mjs so they can be unit
+ * tested without a checkout, an API token or a model.
  */
 import { execFileSync } from "node:child_process";
+import {
+  allocate,
+  citedPaths,
+  parseFindings,
+  parseMarker,
+  parseNameStatus,
+  renderMarker,
+  uncarriedFindings,
+} from "./ai-review-lib.mjs";
 
 const {
   AI_BASE_URL: baseUrl,
@@ -45,8 +55,9 @@ const {
 } = process.env;
 
 const MAX_DIFF_CHARS = Number(maxDiffChars) > 0 ? Number(maxDiffChars) : 120000;
+const RECHECK_FILE_CHARS = 4000;
+const RECHECK_MAX_FILES = 4;
 const MARKER = "<!-- ai-review -->";
-const HEAD_MARKER = `<!-- ai-review-head: ${headSha} -->`;
 /** Patch text that carries no logic for a reviewer: translations, lockfiles, build output. */
 const LOW_VALUE = [
   /^src\/i18n\/locales\//,
@@ -98,27 +109,31 @@ const apiHeaders = {
 };
 
 /**
- * The commit the previous run reviewed. When it is an ancestor of this head, only
- * the work done since then needs reviewing; anything else (first run, a force
- * push, a rebase that dropped it) falls back to the whole branch diff.
+ * Our own previous comment on this PR, plus what it recorded: the commit it
+ * reviewed, the paths it could not show, and the findings it raised.
  */
-async function findPreviousSha() {
+async function fetchPrevious() {
   const url = `https://api.github.com/repos/${repo}/issues/${prNumber}/comments?per_page=100`;
   const res = await fetch(url, { headers: apiHeaders });
-  if (!res.ok) return { existing: undefined, previousSha: undefined };
+  if (!res.ok) return {};
   const comments = await res.json();
-  const list = Array.isArray(comments) ? comments : [];
-  const mine = list.filter(
+  const mine = (Array.isArray(comments) ? comments : []).filter(
     (c) => c.user?.login === "github-actions[bot]" && c.body?.includes(MARKER),
   );
   const existing = mine.at(-1);
-  const match = existing?.body?.match(/<!-- ai-review-head: ([0-9a-f]{7,40}) -->/);
-  return { existing, previousSha: match?.[1] };
+  if (!existing) return {};
+  const { head, unread } = parseMarker(existing.body);
+  return { existing, previousSha: head, previousUnread: unread, previousFindings: parseFindings(existing.body) };
 }
 
-const { existing, previousSha: reviewedSha } = await findPreviousSha();
-const previousSha = previousShaEnv || reviewedSha;
+const {
+  existing,
+  previousSha: reviewedSha,
+  previousUnread = [],
+  previousFindings = [],
+} = await fetchPrevious();
 
+const previousSha = previousShaEnv || reviewedSha;
 const usablePrevious =
   previousSha && previousSha !== headSha && gitOk("merge-base", "--is-ancestor", previousSha, headSha)
     ? previousSha
@@ -127,95 +142,86 @@ const usablePrevious =
 const range = usablePrevious ? `${usablePrevious}...${headSha}` : `${baseSha}...${headSha}`;
 const wholeRange = `${baseSha}...${headSha}`;
 
+const patchFor = (path, scope) => {
+  try {
+    return git("diff", "--no-color", "--unified=3", scope, "--", path);
+  } catch {
+    return "";
+  }
+};
+
+const currentContent = (path) => {
+  try {
+    const text = git("show", `${headSha}:${path}`);
+    return text.length > RECHECK_FILE_CHARS
+      ? `${text.slice(0, RECHECK_FILE_CHARS)}\n[truncated: ${path}]`
+      : text;
+  } catch {
+    return null;
+  }
+};
+
 const stat = git("diff", "--stat", range);
-const nameStatus = git("diff", "--name-status", range).trim();
-const wholeStat = usablePrevious ? git("diff", "--stat", wholeRange).trim().split("\n").slice(-1)[0] : "";
+// `-z` or paths with non-ASCII characters arrive octal-escaped and quoted, which is
+// a display form, not a pathspec: passing it back yields an empty diff.
+const entries = parseNameStatus(git("diff", "--name-status", "--find-renames", "-z", range));
+const nameStatus = entries.map((entry) => `${entry.status}\t${entry.path}`).join("\n");
+const wholeSummary = usablePrevious
+  ? git("diff", "--stat", wholeRange).trim().split("\n").slice(-1)[0]
+  : "";
+
+const inScope = new Set(entries.map((entry) => entry.path));
 
 /**
- * Per-file patches, in the order they should be sent: logic first, prose last,
- * low-value churn described but not pasted.
+ * Files the last run could not show are re-read against the whole branch, and first
+ * in line for the budget: they are the changes the model has never seen.
  */
-function collectFiles() {
-  const entries = nameStatus
-    .split("\n")
-    .map((line) => line.trim().split(/\t+/))
-    .filter((parts) => parts.length >= 2)
-    .map((parts) => ({ status: parts[0], path: parts.at(-1) }));
+const carriedPaths = previousUnread.filter((path) => !inScope.has(path));
+const carried = carriedPaths
+  .map((path) => ({ status: "~", path, patch: patchFor(path, wholeRange) }))
+  .filter((file) => !LOW_VALUE.some((re) => re.test(file.path)));
 
-  const skip = [];
-  const prose = [];
-  const code = [];
-  for (const entry of entries) {
-    if (entry.status.startsWith("D")) {
-      skip.push(`${entry.path} (deleted)`);
-      continue;
-    }
-    if (LOW_VALUE.some((re) => re.test(entry.path))) {
-      skip.push(entry.path);
-      continue;
-    }
-    let patch = "";
-    try {
-      patch = git("diff", "--no-color", "--unified=3", range, "--", entry.path);
-    } catch {
-      skip.push(`${entry.path} (diff unavailable)`);
-      continue;
-    }
-    const file = { ...entry, patch };
-    (PROSE.some((re) => re.test(entry.path)) ? prose : code).push(file);
+const skip = [];
+const prose = [];
+const code = [...carried];
+for (const entry of entries) {
+  if (entry.status.startsWith("D")) {
+    skip.push(`${entry.path} (deleted)`);
+    continue;
   }
-  return { code, prose, skip };
-}
-
-const { code, prose, skip } = collectFiles();
-
-/**
- * Hand out the budget one chunk per file in rounds: every changed file gets a
- * first slice before any file gets a second one. A front slice of the whole diff
- * would instead show a handful of early files in full and nothing at all of the
- * rest — and "nothing of the rest" reads to a model as "not implemented".
- */
-function allocate(files, budget) {
-  const taken = files.map(() => 0);
-  const out = [];
-  let used = 0;
-  let progress = true;
-  while (used < budget && progress) {
-    progress = false;
-    for (const [index, file] of files.entries()) {
-      if (taken[index] >= file.patch.length) continue;
-      const room = budget - used;
-      if (room <= 0) break;
-      const take = Math.min(FILE_CHUNK, file.patch.length - taken[index], room);
-      if (take <= 0) break;
-      out.push({ path: file.path, status: file.status, chunk: file.patch.slice(taken[index], taken[index] + take), first: taken[index] === 0 });
-      taken[index] += take;
-      used += take;
-      progress = true;
-    }
+  if (LOW_VALUE.some((re) => re.test(entry.path))) {
+    skip.push(entry.path);
+    continue;
   }
-  const fullyShown = files
-    .map((file, index) => ({ file, index }))
-    .filter(({ file, index }) => taken[index] >= file.patch.length)
-    .map(({ file }) => file.path);
-  const partiallyShown = files
-    .map((file, index) => ({ file, index }))
-    .filter(({ file, index }) => taken[index] > 0 && taken[index] < file.patch.length)
-    .map(({ file, index }) => `${file.path} (${taken[index]}/${file.patch.length} chars)`);
-  const notShown = files.filter((_, index) => taken[index] === 0).map((file) => file.path);
-  return { blocks: out, fullyShown, partiallyShown, notShown };
+  const file = { ...entry, patch: patchFor(entry.path, range) };
+  (PROSE.some((re) => re.test(entry.path)) ? prose : code).push(file);
 }
 
 const primary = allocate(code, MAX_DIFF_CHARS);
-// The prose pass gets only what the code pass left, never a fresh budget: two
-// full budgets would make the configured cap meaningless.
-const remaining = MAX_DIFF_CHARS - primary.blocks.reduce((sum, block) => sum + block.chunk.length, 0);
+// Prose gets only what the code pass left, never a fresh budget.
+const remaining = MAX_DIFF_CHARS - primary.used;
 const docs = remaining > 0
-  ? allocate(prose, remaining)
-  : { blocks: [], fullyShown: [], partiallyShown: [], notShown: prose.map((file) => file.path) };
+  ? allocate(prose, remaining, FILE_CHUNK)
+  : { blocks: [], fullyShown: [], partiallyShown: [], notShown: prose.map((file) => file.path), unread: prose.map((file) => file.path), used: 0 };
 
-// Round-robin means a file can resume after another one's chunk, and only the
-// first slice carries the `diff --git` header. Label the resumes.
+const unread = [...new Set([...primary.unread, ...docs.unread])];
+
+/**
+ * Current text of files the previous findings cite but this increment does not
+ * touch, so "re-audit it" is an instruction the model can actually carry out.
+ */
+const recheckPaths = citedPaths(previousFindings.map((finding) => finding.text).join("\n"))
+  .filter((path) => !inScope.has(path) && !LOW_VALUE.some((re) => re.test(path)))
+  .slice(0, RECHECK_MAX_FILES)
+  .filter((path) => patchFor(path, wholeRange) !== "");
+const recheckText = recheckPaths
+  .map((path) => {
+    const content = currentContent(path);
+    return content === null ? "" : `--- current content: ${path} ---\n${content}`;
+  })
+  .filter(Boolean)
+  .join("\n\n");
+
 const diffBlocks = [...primary.blocks, ...docs.blocks]
   .map((block) =>
     block.first ? block.chunk : `--- continued: ${block.path} ---\n${block.chunk}`,
@@ -226,14 +232,25 @@ const coverage = [
   `Files fully included: ${primary.fullyShown.length + docs.fullyShown.length}`,
   `Excerpted: ${[...primary.partiallyShown, ...docs.partiallyShown].join(", ") || "none"}`,
   `Not included: ${[...primary.notShown, ...docs.notShown].join(", ") || "none"}`,
+  `Carried unread paths from the previous run: ${carriedPaths.join(", ") || "none"}`,
+  `Current content supplied for re-audit: ${recheckPaths.join(", ") || "none"}`,
   `Described only (translations, lockfiles, build output, deletions): ${skip.join(", ") || "none"}`,
 ].join("\n");
+
+const priorBlock = previousFindings.length
+  ? [
+      "Findings from the previous review of this pull request. For each one, state",
+      "explicitly whether this increment fixes it, and keep it in your findings if it",
+      "does not:",
+      "",
+      previousFindings.map((finding) => finding.text).join("\n\n"),
+    ].join("\n")
+  : "This is the first review of this pull request.";
 
 const scopeNote = usablePrevious
   ? [
       `The previous review of this pull request covered commit ${usablePrevious.slice(0, 7)}.`,
-      `The diff below is only what changed since then (incremental review), plus a whole-branch summary line: ${wholeStat}`,
-      "Re-audit the earlier findings against this increment: if one is now fixed, say so instead of repeating it.",
+      `The diff below is the work done since then (incremental review), plus any paths the previous run could not show in full. Whole branch for context: ${wholeSummary}`,
     ].join("\n")
   : "The diff below covers the whole branch against the base.";
 
@@ -243,6 +260,7 @@ const systemPrompt = [
   "Do not comment on style preferences, formatting, or missing comments.",
   "Classify each finding as P1 (must fix), P2 (should fix) or P3 (nice to have), and cite the file and line where possible.",
   "The diff is an excerpt chosen to cover as many files as the budget allows, and the coverage list says exactly what is and is not shown. Absence from the diff is not evidence that something is missing from the code: never report a fix as absent unless you can point at code in the diff that contradicts it.",
+  "You are given the previous review's findings. Re-audit each of them against the increment and the supplied current file contents, and report its status (fixed, still open, or cannot verify from what you were given). Do not silently drop one.",
   "The PR description may list findings for someone else to fix. Treat that list as a claim, not as fact: report a listed item only if the diff you were given still shows the defect.",
   "Statements written by the author about what their own commits do are also claims, not facts.",
   "If the diff looks fine, say so plainly. Do not invent issues.",
@@ -258,6 +276,8 @@ const userPrompt = [
   "",
   scopeNote,
   "",
+  priorBlock,
+  "",
   "Diff coverage for this review:",
   coverage,
   "",
@@ -270,12 +290,15 @@ const userPrompt = [
   "Diff:",
   "",
   diffBlocks,
+  recheckText ? `\n\n${recheckText}` : "",
 ].join("\n");
 
 if (dryRun) {
   console.log(scopeNote);
   console.log(coverage);
-  console.log(`files in scope: ${nameStatus.split("\n").filter(Boolean).length}`);
+  console.log(`files in scope: ${entries.length}`);
+  console.log(`previous findings carried: ${previousFindings.length}`);
+  console.log(`unread recorded for next run: ${unread.join(", ") || "none"}`);
   console.log(`prompt chars: ${userPrompt.length} of ${MAX_DIFF_CHARS} diff budget`);
   process.exit(0);
 }
@@ -309,14 +332,40 @@ try {
 }
 if (!review.trim()) fail("AI response contained no review text");
 
+// Never let a new comment lose an earlier finding: anything this review does not
+// mention by title is repeated here, verbatim, regardless of what the model says.
+const leftovers = uncarriedFindings(previousFindings, review);
+const carriedBlock = leftovers.length
+  ? [
+      "### Carried forward from earlier reviews",
+      "",
+      "These findings were not addressed by this round's review. They stay open until",
+      "the code shows otherwise; the comment is updated in place, so without this",
+      "section an unfixed bug would vanish from the PR on the next push.",
+      "",
+      leftovers.map((finding) => finding.text).join("\n\n"),
+    ].join("\n")
+  : "";
+
+const coverageNotice = unread.length
+  ? [
+      `> **Incomplete coverage:** ${unread.length} file(s) could not be shown in full within`,
+      "the diff budget, so this review is not a clean bill of health for them. They are",
+      `recorded in the marker below and reviewed first on the next push: ${unread
+        .slice(0, 12)
+        .join(", ")}${unread.length > 12 ? ", …" : ""}`,
+    ].join("\n")
+  : "";
+
 const body = [
   "## AI Review",
   "",
+  coverageNotice,
   review,
-  usablePrevious ? "" : "",
+  carriedBlock,
   `<details><summary>Review scope</summary>\n\n${scopeNote}\n\n${coverage}\n\n</details>`,
   "",
-  `<sub>Model: \`${model}\` · commit \`${headSha.slice(0, 7)}\` · ${HEAD_MARKER} · ${MARKER}</sub>`,
+  `<sub>Model: \`${model}\` · commit \`${headSha.slice(0, 7)}\` · ${renderMarker(headSha, unread)} · ${MARKER}</sub>`,
 ].join("\n");
 
 const commentRes = existing
@@ -335,5 +384,5 @@ if (!commentRes.ok) {
   fail(`Failed to post review comment: ${commentRes.status} ${(await commentRes.text()).slice(0, 300)}`);
 }
 console.log(
-  `AI review posted to ${repo}#${prNumber} (${usablePrevious ? `increment since ${usablePrevious.slice(0, 7)}` : "full branch diff"})`,
+  `AI review posted to ${repo}#${prNumber} (${usablePrevious ? `increment since ${usablePrevious.slice(0, 7)}` : "full branch diff"}; unread: ${unread.length})`,
 );

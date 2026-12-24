@@ -148,17 +148,16 @@ pub fn redact_argv_for_log(args: &[&str]) -> Vec<String> {
     out
 }
 
-/// The `KEY=VALUE` part of a combined env argument, in any of the three spellings
-/// the CLI accepts: `--env=K=V`, `-e=K=V` and the concatenated shorthand
-/// `-eK=V`. Anything that does not carry an assignment is not an env argument.
+/// The `KEY=VALUE` part of a combined env argument, in any of the spellings the CLI
+/// accepts: `--env=K=V`, `-e=K=V` and the concatenated shorthand `-eK=V` (where, per
+/// pflag, the value is everything after the letter — including a leading `-`).
+/// Without an `=` it is not an assignment and is left alone.
 fn env_assignment(arg: &str) -> Option<&str> {
     if let Some(rest) = arg.strip_prefix("--env=").or_else(|| arg.strip_prefix("-e=")) {
         return Some(rest);
     }
-    // pflag takes everything after the shorthand letter as the value, so
-    // `-eDB_PASSWORD=hunter2` is the same option — and the same secret.
     let rest = arg.strip_prefix("-e")?;
-    (!rest.is_empty() && !rest.starts_with('-') && rest.contains('=')).then_some(rest)
+    (!rest.is_empty() && rest.contains('=')).then_some(rest)
 }
 
 /// Mask the sudo password in a custom action command line (GH #150).
@@ -211,9 +210,11 @@ mod tests {
             "--env=DB_PASSWORD=hunter2",
             "-e=AUTH_TOKEN=abc",
             "-eREGISTRY_SECRET=hunter3",
+            "-e-PROFILE_PASSWORD=hunter4",
             "--env=APP_MODE=prod",
             "-e=PORT=8080",
             "-env-file=secrets.env",
+            "-e",
             "run",
         ];
         let redacted = redact_argv_for_log(&args);
@@ -221,14 +222,21 @@ mod tests {
         assert_eq!(redacted[0], "--env=DB_PASSWORD=***");
         assert_eq!(redacted[1], "-e=AUTH_TOKEN=***");
         assert_eq!(redacted[2], "-eREGISTRY_SECRET=***");
-        assert_eq!(redacted[3], "--env=APP_MODE=prod");
-        assert_eq!(redacted[4], "-e=PORT=8080");
-        // A different option that merely starts with the same letters is untouched.
-        assert_eq!(redacted[5], "-env-file=secrets.env");
+        // pflag reads `-e-PROFILE_PASSWORD=hunter4` as `-e` with the value
+        // `-PROFILE_PASSWORD=hunter4`, so the leading dash is part of the name.
+        assert_eq!(redacted[3], "-e-PROFILE_PASSWORD=***");
+        assert_eq!(redacted[4], "--env=APP_MODE=prod");
+        assert_eq!(redacted[5], "-e=PORT=8080");
+        // Parsed as an env pair whose key is `nv-file`, which is not a credential
+        // name, so nothing is masked either way.
+        assert_eq!(redacted[6], "-env-file=secrets.env");
+        // The bare flag is handled by the split-form branch, not here.
+        assert_eq!(redacted[7], "-e");
         let joined = redacted.join(" ");
         assert!(!joined.contains("hunter2"));
         assert!(!joined.contains("abc"));
         assert!(!joined.contains("hunter3"));
+        assert!(!joined.contains("hunter4"));
     }
 
     #[test]
