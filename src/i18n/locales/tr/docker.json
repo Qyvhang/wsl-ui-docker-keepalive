@@ -305,8 +305,7 @@
       "networkNames": "Tanımlı ağlar",
       "inherit": "Ortamdan"
     },
-    "serviceNameTaken": "Bu ada sahip bir servis zaten dosyada var.",
-    "addArgument": "Bağımsız değişken ekle"
+    "serviceNameTaken": "Bu ada sahip bir servis zaten dosyada var."
   },
   "engineConfig": {
     "title": "daemon.json",

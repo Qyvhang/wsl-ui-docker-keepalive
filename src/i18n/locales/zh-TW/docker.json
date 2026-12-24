@@ -305,8 +305,7 @@
       "networkNames": "已定義網路",
       "inherit": "來自環境變數"
     },
-    "serviceNameTaken": "檔案中已有同名服務。",
-    "addArgument": "新增參數"
+    "serviceNameTaken": "檔案中已有同名服務。"
   },
   "engineConfig": {
     "title": "daemon.json",

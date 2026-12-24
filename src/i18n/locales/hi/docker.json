@@ -305,8 +305,7 @@
       "networkNames": "परिभाषित नेटवर्क",
       "inherit": "पर्यावरण से"
     },
-    "serviceNameTaken": "इस नाम की सेवा फ़ाइल में पहले से है।",
-    "addArgument": "तर्क जोड़ें"
+    "serviceNameTaken": "इस नाम की सेवा फ़ाइल में पहले से है।"
   },
   "engineConfig": {
     "title": "daemon.json",

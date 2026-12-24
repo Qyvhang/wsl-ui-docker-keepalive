@@ -188,6 +188,18 @@ export function isNetworkEntrySupported(item: unknown): boolean {
   return false;
 }
 
+/**
+ * The whole section, in whichever spelling the file uses. In the map form the values are a
+ * network's *options*, not entries, so they cannot be run through the item checker — doing
+ * that reported the ordinary `frontend:` as uneditable and locked the control.
+ */
+export function isServiceNetworksSupported(section: unknown): boolean {
+  if (section === undefined || section === null) return true;
+  if (Array.isArray(section)) return section.every(isNetworkEntrySupported);
+  if (isPlainMap(section)) return Object.values(section).every(isEmptyValue);
+  return false;
+}
+
 /** `frontend:` and `frontend: {}` both mean "join this network, no options". */
 function isEmptyValue(value: unknown): boolean {
   if (value === null || value === undefined) return true;
@@ -312,7 +324,7 @@ function parseService(name: string, entry: unknown): ComposeServiceView {
   if ("environment" in service && !sectionEditable(service.environment, envEntry(envStyle))) {
     conflicts.push("environment");
   }
-  if ("networks" in service && !sectionEditable(service.networks, isNetworkEntrySupported)) {
+  if ("networks" in service && !isServiceNetworksSupported(service.networks)) {
     conflicts.push("networks");
   }
   return {
@@ -529,12 +541,11 @@ function rewriteSection(
   doc: Document,
   service: string,
   key: string,
-  supported: (item: unknown) => boolean,
+  supported: (section: unknown) => boolean,
   value: unknown,
 ): boolean {
   const path = ["services", service, key];
-  const current = sectionOf(doc, service, key);
-  if (!sectionEditable(current, supported)) return false;
+  if (!supported(sectionOf(doc, service, key))) return false;
   if (value === null) deleteAtPath(doc, path);
   else writeIn(doc, path, block(doc, value));
   return true;
@@ -560,21 +571,23 @@ export function setServiceField(
 }
 
 /** Exec-form command: one argument per entry, boundaries kept. */
-export function setServiceCommandArgs(
-  text: string,
-  service: string,
-  args: string[],
-): string {
+/**
+ * Write the argv list exactly as given. Trimming or dropping entries here would eat what the
+ * user is typing: `sleep ` becomes `sleep` the moment the space is struck, so the rest of the
+ * word lands in the same argument and the saved command is `sleep7200`. Blank rows are the
+ * editor's business — it keeps them as a draft and does not write them — and repeated
+ * arguments (`--header a --header b`) are legal and must survive.
+ */
+export function setServiceCommandArgs(text: string, service: string, args: string[]): string {
   return edit(text, (doc) => {
     const current = sectionOf(doc, service, "command");
     if (current !== undefined && current !== null && !Array.isArray(current)) return false;
-    const useful = args.map((arg) => arg.trim()).filter((arg) => arg !== "");
     return rewriteSection(
       doc,
       service,
       "command",
-      (item) => isScalarValue(item),
-      useful.length ? useful : null,
+      (section) => sectionEditable(section, isScalarValue),
+      args.some((arg) => arg !== "") ? args : null,
     );
   });
 }
@@ -588,7 +601,7 @@ export function setServicePorts(text: string, service: string, rows: PortRow[]):
       doc,
       service,
       "ports",
-      isPortEntrySupported,
+      (section) => sectionEditable(section, isPortEntrySupported),
       useful.length ? useful.map(formatPort) : null,
     );
   });
@@ -603,7 +616,7 @@ export function setServiceVolumes(text: string, service: string, rows: VolumeRow
       doc,
       service,
       "volumes",
-      isVolumeEntrySupported,
+      (section) => sectionEditable(section, isVolumeEntrySupported),
       useful.length ? useful.map(formatVolume) : null,
     );
   });
@@ -662,7 +675,7 @@ export function setServiceNetworks(text: string, service: string, names: string[
       doc,
       service,
       "networks",
-      isNetworkEntrySupported,
+      isServiceNetworksSupported,
       useful.length ? useful : null,
     );
   });

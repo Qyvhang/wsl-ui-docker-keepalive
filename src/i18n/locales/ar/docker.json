@@ -305,8 +305,7 @@
       "networkNames": "الشبكات المعرفة",
       "inherit": "من البيئة"
     },
-    "serviceNameTaken": "توجد خدمة بهذا الاسم في الملف بالفعل.",
-    "addArgument": "إضافة وسيط"
+    "serviceNameTaken": "توجد خدمة بهذا الاسم في الملف بالفعل."
   },
   "engineConfig": {
     "title": "daemon.json",

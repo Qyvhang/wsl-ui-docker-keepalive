@@ -305,8 +305,7 @@
       "networkNames": "Réseaux définis",
       "inherit": "Depuis l'environnement"
     },
-    "serviceNameTaken": "Un service porte déjà ce nom dans le fichier.",
-    "addArgument": "Ajouter un argument"
+    "serviceNameTaken": "Un service porte déjà ce nom dans le fichier."
   },
   "engineConfig": {
     "title": "daemon.json",

@@ -99,6 +99,71 @@ function patchRow<T>(rows: T[], index: number, patch: Partial<T>): T[] {
   return rows.map((row, i) => (i === index ? { ...row, ...patch } : row));
 }
 
+/**
+ * An argv editor. The shared list control is wrong here on purpose-built grounds: it
+ * refuses duplicates (an address list should; `--header a --header b` is a normal command)
+ * and it trims the draft on add (a command argument must keep its spaces — `sleep ` trimmed
+ * to `sleep` turns the next characters into `sleep7200`). This one allows repeats, writes the
+ * strings exactly as typed, and holds an unfinished row in the draft instead of the file.
+ */
+function ArgumentList({
+  name,
+  label,
+  values,
+  disabled,
+  onChange,
+  addLabel,
+  removeLabel,
+}: {
+  name: string;
+  label: string;
+  values: string[];
+  disabled: boolean;
+  onChange: (next: string[]) => void;
+  addLabel: string;
+  removeLabel: string;
+}) {
+  const [rows, setRows] = useRowList(values, onChange, (arg) => arg === "");
+  return (
+    <div className="space-y-1.5" data-testid={`compose-arguments-${name}`}>
+      <p className="text-[11px] font-mono uppercase tracking-wider text-theme-text-muted">{label}</p>
+      {rows.map((arg, index) => (
+        <div key={index} className="flex items-center gap-2" data-testid={`compose-arg-${name}-${index}`}>
+          <Input
+            size="sm"
+            className="flex-1"
+            value={arg}
+            disabled={disabled}
+            spellCheck={false}
+            onChange={(event) =>
+              setRows(rows.map((item, i) => (i === index ? event.target.value : item)))
+            }
+            data-testid={`compose-arg-value-${name}-${index}`}
+          />
+          <IconButton
+            icon={<TrashIcon size="sm" />}
+            label={removeLabel}
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={() => setRows(rows.filter((_, i) => i !== index))}
+            data-testid={`compose-arg-remove-${name}-${index}`}
+          />
+        </div>
+      ))}
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={disabled}
+        onClick={() => setRows([...rows, ""])}
+        data-testid={`compose-arg-add-${name}`}
+      >
+        {addLabel}
+      </Button>
+    </div>
+  );
+}
+
 interface ServiceCardProps {
   service: ComposeServiceView;
   content: string;
@@ -172,13 +237,12 @@ function ServiceCard({ service, content, disabled, onChange }: ServiceCardProps)
       </div>
 
       {service.commandStyle === "list" ? (
-        <StringListField
-          name={`command-${service.name}`}
+        <ArgumentList
+          name={service.name}
           label={t("compose.field.command")}
           values={service.commandArgs}
-          placeholder="--appendonly yes"
           disabled={blocked("command")}
-          addLabel={t("compose.addArgument")}
+          addLabel={t("create.addCommandArg")}
           removeLabel={t("create.removeRow")}
           onChange={(args) => onChange(setServiceCommandArgs(content, service.name, args))}
         />

@@ -355,3 +355,42 @@ describe("entries the row cannot show", () => {
     expect(next).toContain("image: redis:7");
   });
 });
+
+/**
+ * Two of the review findings were about the guard itself being wrong, which is worse than
+ * having none: an ordinary declaration was reported as uneditable, and an argument list was
+ * normalised into a different command.
+ */
+describe("arguments and network spellings", () => {
+  it("writes arguments exactly as typed, spaces and repeats included", () => {
+    const source = 'services:\n  web:\n    image: nginx\n    command: ["sleep", "3600"]\n';
+    const renamed = setServiceCommandArgs(source, "web", ["sleep ", "7200"]);
+    // Trimming here would fuse the next characters into the previous argument.
+    expect(parseCompose(renamed).services[0].commandArgs).toEqual(["sleep ", "7200"]);
+    const repeated = setServiceCommandArgs(source, "web", ["nginx", "-g", "a", "-g", "b"]);
+    expect(parseCompose(repeated).services[0].commandArgs).toEqual(["nginx", "-g", "a", "-g", "b"]);
+  });
+
+  it("removes the command only when every row is blank", () => {
+    const source = 'services:\n  web:\n    image: nginx\n    command: ["sleep"]\n';
+    expect(setServiceCommandArgs(source, "web", ["", ""])).toBe(
+      "services:\n  web:\n    image: nginx\n",
+    );
+  });
+
+  it("does not lock an ordinary network declaration", () => {
+    const spellings = [
+      "services:\n  web:\n    image: nginx\n    networks:\n      frontend:\n      back:\n",
+      "services:\n  web:\n    image: nginx\n    networks:\n      - frontend\n      - back\n",
+      "services:\n  web:\n    image: nginx\n    networks:\n      frontend: {}\n",
+    ];
+    for (const source of spellings) {
+      const view = parseCompose(source).services[0];
+      expect(view.conflicts).not.toContain("networks");
+      expect(view.networks).toContain("frontend");
+      // The map form's values are a network's options, not entries: running them through
+      // the entry checker reported every plain `frontend:` as uneditable.
+      expect(setServiceNetworks(source, "web", ["frontend"])).not.toBe(source);
+    }
+  });
+});

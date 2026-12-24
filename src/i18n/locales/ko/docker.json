@@ -305,8 +305,7 @@
       "networkNames": "정의된 네트워크",
       "inherit": "환경에서"
     },
-    "serviceNameTaken": "이 이름의 서비스가 이미 파일에 있습니다.",
-    "addArgument": "인수 추가"
+    "serviceNameTaken": "이 이름의 서비스가 이미 파일에 있습니다."
   },
   "engineConfig": {
     "title": "daemon.json",

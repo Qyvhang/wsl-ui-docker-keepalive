@@ -305,8 +305,7 @@
       "networkNames": "Defined networks",
       "inherit": "From environment"
     },
-    "serviceNameTaken": "A service with this name is already in the file.",
-    "addArgument": "Add argument"
+    "serviceNameTaken": "A service with this name is already in the file."
   },
   "engineConfig": {
     "title": "daemon.json",

@@ -305,8 +305,7 @@
       "networkNames": "Redes definidas",
       "inherit": "Do ambiente"
     },
-    "serviceNameTaken": "Já existe um serviço com esse nome no arquivo.",
-    "addArgument": "Adicionar argumento"
+    "serviceNameTaken": "Já existe um serviço com esse nome no arquivo."
   },
   "engineConfig": {
     "title": "daemon.json",

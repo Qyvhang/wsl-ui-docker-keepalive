@@ -145,6 +145,30 @@ describe("DockerComposePanel editor", () => {
     );
   });
 
+  it("keeps spaces and repeats in an exec-form command", () => {
+    // The redis template is written as an argv list. The shared list control trimmed and
+    // de-duplicated entries, so `redis-server ` lost its space on the first keystroke and a
+    // second `--appendonly` could not be added at all.
+    openPanel();
+    fireEvent.click(screen.getByTestId("docker-compose-new"));
+    fireEvent.change(screen.getByLabelText("Template"), { target: { value: "redis" } });
+
+    const first = screen.getByTestId("compose-arg-value-redis-0") as HTMLInputElement;
+    fireEvent.change(first, { target: { value: "redis-server " } });
+    expect((screen.getByTestId("compose-arg-value-redis-0") as HTMLInputElement).value).toBe(
+      "redis-server ",
+    );
+
+    fireEvent.click(screen.getByTestId("compose-arg-add-redis"));
+    fireEvent.change(screen.getByTestId("compose-arg-value-redis-3"), {
+      target: { value: "--appendonly" },
+    });
+    fireEvent.click(screen.getByTestId("docker-compose-mode-yaml"));
+    const yaml = (screen.getByTestId("docker-compose-content") as HTMLTextAreaElement).value;
+    expect(yaml).toContain('"redis-server "');
+    expect(yaml.match(/--appendonly/g)?.length).toBe(2);
+  });
+
   it("publishes template ports on the loopback address only", () => {
     // A template that binds a database to every interface turns a saved example
     // into an exposed service with a known password.

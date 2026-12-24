@@ -305,8 +305,7 @@
       "networkNames": "定義済みネットワーク",
       "inherit": "環境変数から"
     },
-    "serviceNameTaken": "この名前のサービスはすでにファイルにあります。",
-    "addArgument": "引数を追加"
+    "serviceNameTaken": "この名前のサービスはすでにファイルにあります。"
   },
   "engineConfig": {
     "title": "daemon.json",

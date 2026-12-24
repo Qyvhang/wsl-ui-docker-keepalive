@@ -305,8 +305,7 @@
       "networkNames": "Определённые сети",
       "inherit": "Из окружения"
     },
-    "serviceNameTaken": "Сервис с таким именем уже есть в файле.",
-    "addArgument": "Добавить аргумент"
+    "serviceNameTaken": "Сервис с таким именем уже есть в файле."
   },
   "engineConfig": {
     "title": "daemon.json",

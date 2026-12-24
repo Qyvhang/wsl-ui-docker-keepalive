@@ -305,8 +305,7 @@
       "networkNames": "Zdefiniowane sieci",
       "inherit": "Z środowiska"
     },
-    "serviceNameTaken": "Usługa o tej nazwie już jest w pliku.",
-    "addArgument": "Dodaj argument"
+    "serviceNameTaken": "Usługa o tej nazwie już jest w pliku."
   },
   "engineConfig": {
     "title": "daemon.json",
