@@ -6,7 +6,7 @@
  * df` disk view with system prune.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DockerContainer, DockerDiskUsage, DockerError } from "../types/docker";
 import { dockerService, normalizeDockerError } from "../services/dockerService";
@@ -96,32 +96,60 @@ export function DockerEnginePanel({
     [containers],
   );
 
+  /**
+   * Requests belong to the distribution that started them. `distro` is a prop, so
+   * switching distributions does not remount this component: without a generation
+   * check, a slow read from the old distribution lands after the switch and puts
+   * *its* daemon.json in the editor — where Save writes it into the new
+   * distribution's `/etc/docker/daemon.json`. That is a silent wrong-file write.
+   */
+  const generation = useRef(0);
+
   const loadConfig = useCallback(async () => {
+    const at = generation.current;
     setConfigLoading(true);
     setConfigError(null);
     try {
       const text = await dockerService.engineConfigGet(distro);
+      if (generation.current !== at) return;
       setConfig(text.trim() ? text : "{}\n");
     } catch (raw) {
+      if (generation.current !== at) return;
       setConfigError(normalizeDockerError(raw));
     } finally {
-      setConfigLoading(false);
+      if (generation.current === at) setConfigLoading(false);
     }
   }, [distro]);
 
   useEffect(() => {
+    // Nothing on this panel may survive a distribution switch: not the loaded
+    // file, not an error from the old engine, not the password field, and not a
+    // response still in flight (which the bumped generation discards).
+    generation.current += 1;
+    setConfig("");
+    setConfigError(null);
+    setSaved(false);
+    setDisk(null);
+    setDiskError(null);
+    setRegistry("");
+    setUsername("");
+    setPassword("");
+    setLoginMessage(null);
+    setLoginError(null);
     void loadConfig();
-  }, [loadConfig]);
+  }, [distro, loadConfig]);
 
   const loadDisk = useCallback(async () => {
+    const at = generation.current;
     setDiskLoading(true);
     setDiskError(null);
     try {
-      setDisk(await dockerService.systemDf(distro));
+      const usage = await dockerService.systemDf(distro);
+      if (generation.current === at) setDisk(usage);
     } catch (raw) {
-      setDiskError(normalizeDockerError(raw));
+      if (generation.current === at) setDiskError(normalizeDockerError(raw));
     } finally {
-      setDiskLoading(false);
+      if (generation.current === at) setDiskLoading(false);
     }
   }, [distro]);
 

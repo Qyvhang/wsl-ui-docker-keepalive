@@ -2394,6 +2394,7 @@ export function DockerPage() {
             {compose.available && (
               <div data-testid="docker-stacks">
                 <DockerComposePanel
+                  key={distro}
                   distro={distro}
                   containers={containers}
                   savedProjects={savedComposeProjects}
@@ -2408,7 +2409,7 @@ export function DockerPage() {
             <div className="max-w-2xl mx-auto space-y-3">
               <p className="text-xs text-theme-text-secondary">{t("engine.recoveryHint")}</p>
               <div data-testid="docker-engine-recovery">
-                <DockerEnginePanel distro={distro} containers={containers} busy={busy} />
+                <DockerEnginePanel key={distro} distro={distro} containers={containers} busy={busy} />
               </div>
             </div>
           </div>
@@ -2469,6 +2470,7 @@ export function DockerPage() {
             {tab === "networks" && renderNetworks()}
             {tab === "stacks" && distro && (
               <DockerComposePanel
+                key={distro}
                 distro={distro}
                 containers={containers}
                 savedProjects={savedComposeProjects}
@@ -2480,7 +2482,7 @@ export function DockerPage() {
               />
             )}
             {tab === "engine" && distro && (
-              <DockerEnginePanel distro={distro} containers={containers} busy={busy} />
+              <DockerEnginePanel key={distro} distro={distro} containers={containers} busy={busy} />
             )}
           </div>
         )}

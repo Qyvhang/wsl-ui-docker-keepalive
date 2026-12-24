@@ -175,16 +175,16 @@ const { code, prose, skip } = collectFiles();
  * would instead show a handful of early files in full and nothing at all of the
  * rest — and "nothing of the rest" reads to a model as "not implemented".
  */
-function allocate(files) {
+function allocate(files, budget) {
   const taken = files.map(() => 0);
   const out = [];
   let used = 0;
   let progress = true;
-  while (used < MAX_DIFF_CHARS && progress) {
+  while (used < budget && progress) {
     progress = false;
     for (const [index, file] of files.entries()) {
       if (taken[index] >= file.patch.length) continue;
-      const room = MAX_DIFF_CHARS - used;
+      const room = budget - used;
       if (room <= 0) break;
       const take = Math.min(FILE_CHUNK, file.patch.length - taken[index], room);
       if (take <= 0) break;
@@ -206,12 +206,20 @@ function allocate(files) {
   return { blocks: out, fullyShown, partiallyShown, notShown };
 }
 
-const primary = allocate(code);
+const primary = allocate(code, MAX_DIFF_CHARS);
+// The prose pass gets only what the code pass left, never a fresh budget: two
+// full budgets would make the configured cap meaningless.
 const remaining = MAX_DIFF_CHARS - primary.blocks.reduce((sum, block) => sum + block.chunk.length, 0);
-const docs = remaining > 0 ? allocate(prose.map((file) => ({ ...file }))) : { blocks: [], fullyShown: [], partiallyShown: prose.map((file) => file.path), notShown: [] };
+const docs = remaining > 0
+  ? allocate(prose, remaining)
+  : { blocks: [], fullyShown: [], partiallyShown: [], notShown: prose.map((file) => file.path) };
 
+// Round-robin means a file can resume after another one's chunk, and only the
+// first slice carries the `diff --git` header. Label the resumes.
 const diffBlocks = [...primary.blocks, ...docs.blocks]
-  .map((block) => (block.first ? block.chunk : `${block.chunk}\n[continued: ${block.path}]`))
+  .map((block) =>
+    block.first ? block.chunk : `--- continued: ${block.path} ---\n${block.chunk}`,
+  )
   .join("\n");
 
 const coverage = [

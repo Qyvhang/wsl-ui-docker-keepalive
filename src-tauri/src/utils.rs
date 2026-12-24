@@ -128,10 +128,30 @@ pub fn redact_argv_for_log(args: &[&str]) -> Vec<String> {
             });
             continue;
         }
+        // `-e KEY=VALUE` and `--env=KEY=VALUE` are the same option to the CLI.
+        // Masking has to recognise every spelling, because the point of this
+        // helper is that no secret reaches the log whatever the argv builder
+        // happens to emit today.
+        if let Some(assignment) = env_assignment(arg) {
+            let prefix = &arg[..arg.len() - assignment.len()];
+            match assignment.split_once('=') {
+                Some((key, value)) if !value.is_empty() && looks_secret(key) => {
+                    out.push(format!("{}{}=***", prefix, key));
+                }
+                _ => out.push(redact_secrets_for_log(arg)),
+            }
+            continue;
+        }
         masks_next = matches!(*arg, "-e" | "--env");
         out.push(redact_secrets_for_log(arg));
     }
     out
+}
+
+/// The `KEY=VALUE` part of a combined `-e=`/`--env=` argument, if that is what
+/// this argument is.
+fn env_assignment(arg: &str) -> Option<&str> {
+    arg.strip_prefix("--env=").or_else(|| arg.strip_prefix("-e="))
 }
 
 /// Mask the sudo password in a custom action command line (GH #150).
@@ -173,6 +193,27 @@ mod tests {
         // label that happens to be named `token` is not part of a K=V env pair.
         assert_eq!(redacted[10], "token=visible-label-value");
         assert!(!redact_argv_for_log(&args).join(" ").contains("hunter2"));
+    }
+
+    #[test]
+    fn redact_argv_masks_combined_env_assignments_too() {
+        // `--env=KEY=VALUE` is the same option to the CLI as `--env KEY=VALUE`.
+        // The builder emits the split form today; masking must not depend on that.
+        let args = [
+            "--env=DB_PASSWORD=hunter2",
+            "-e=AUTH_TOKEN=abc",
+            "--env=APP_MODE=prod",
+            "-e=PORT=8080",
+            "run",
+        ];
+        let redacted = redact_argv_for_log(&args);
+
+        assert_eq!(redacted[0], "--env=DB_PASSWORD=***");
+        assert_eq!(redacted[1], "-e=AUTH_TOKEN=***");
+        assert_eq!(redacted[2], "--env=APP_MODE=prod");
+        assert_eq!(redacted[3], "-e=PORT=8080");
+        assert!(!redacted.join(" ").contains("hunter2"));
+        assert!(!redacted.join(" ").contains("abc"));
     }
 
     #[test]

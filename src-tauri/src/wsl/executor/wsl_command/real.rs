@@ -237,12 +237,20 @@ impl RealWslExecutor {
                 WslError::CommandFailed(e.to_string())
             })?;
         if let Some(mut stdin) = child.stdin.take() {
-            let data = input.to_vec();
-            std::thread::spawn(move || {
-                use std::io::Write;
-                let _ = stdin.write_all(&data);
-                let _ = stdin.flush();
-            });
+            if input.is_empty() {
+                // Closing the writer here is what gives the child EOF. A helper
+                // thread only matters for a payload large enough to fill the pipe
+                // buffer while the output drains, and `exec_program_with_stdin` is
+                // most often called with no input at all.
+                drop(stdin);
+            } else {
+                let data = input.to_vec();
+                std::thread::spawn(move || {
+                    use std::io::Write;
+                    let _ = stdin.write_all(&data);
+                    let _ = stdin.flush();
+                });
+            }
         }
         Self::collect_output(child, deadline, timeout)
     }
