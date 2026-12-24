@@ -302,8 +302,11 @@
       "variable": "Variable",
       "value": "Wert",
       "volumeNames": "Benannte Volumes",
-      "networkNames": "Definierte Netzwerke"
-    }
+      "networkNames": "Definierte Netzwerke",
+      "inherit": "Aus der Umgebung"
+    },
+    "serviceNameTaken": "Ein Dienst mit diesem Namen ist bereits in der Datei.",
+    "addArgument": "Argument hinzufügen"
   },
   "engineConfig": {
     "title": "daemon.json",

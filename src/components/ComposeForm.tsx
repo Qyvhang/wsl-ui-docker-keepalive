@@ -7,7 +7,10 @@
  * a preset button could replace a working mirror list with a placeholder and how a stray
  * save could drop a `deploy:` block the app never showed. Every mutation here goes
  * through `composeModel`, which parses the current text, replaces one node and returns the
- * text — so comments, key order, quoting and every unmodelled field come back unchanged.
+ * text — so comments, key order and every field it does not show survive. Where a section
+ * holds a setting no row can show (a mount's `bind.propagation`, a network's `aliases`,
+ * an inherited variable's absence), the model reports it as a conflict and the control is
+ * switched off rather than rewriting the section through them.
  *
  * Where a value cannot be represented as a field, the form says so and disables that one
  * input (`conflicts`) rather than showing it empty and writing something else over it.
@@ -23,11 +26,13 @@ import {
   emptyEnvRow,
   emptyPortRow,
   emptyVolumeRow,
+  hasService,
   isValidServiceName,
   parseCompose,
   removeService,
   setProjectName,
   setProjectResource,
+  setServiceCommandArgs,
   setServiceEnvironment,
   setServiceField,
   setServiceNetworks,
@@ -166,17 +171,30 @@ function ServiceCard({ service, content, disabled, onChange }: ServiceCardProps)
         />
       </div>
 
-      <Input
-        size="sm"
-        label={t("compose.field.command")}
-        value={service.command}
-        disabled={blocked("command")}
-        placeholder="redis-server --appendonly yes"
-        onChange={(event) =>
-          onChange(setServiceField(content, service.name, "command", event.target.value))
-        }
-        data-testid={`compose-command-${service.name}`}
-      />
+      {service.commandStyle === "list" ? (
+        <StringListField
+          name={`command-${service.name}`}
+          label={t("compose.field.command")}
+          values={service.commandArgs}
+          placeholder="--appendonly yes"
+          disabled={blocked("command")}
+          addLabel={t("compose.addArgument")}
+          removeLabel={t("create.removeRow")}
+          onChange={(args) => onChange(setServiceCommandArgs(content, service.name, args))}
+        />
+      ) : (
+        <Input
+          size="sm"
+          label={t("compose.field.command")}
+          value={service.command}
+          disabled={blocked("command")}
+          placeholder="redis-server --appendonly yes"
+          onChange={(event) =>
+            onChange(setServiceField(content, service.name, "command", event.target.value))
+          }
+          data-testid={`compose-command-${service.name}`}
+        />
+      )}
 
       {service.conflicts.length > 0 && !locked && <ConflictNote fields={service.conflicts} />}
 
@@ -342,12 +360,24 @@ function ServiceCard({ service, content, disabled, onChange }: ServiceCardProps)
               className="flex-1"
               label={index === 0 ? t("compose.field.value") : undefined}
               value={row.value}
-              disabled={blocked("environment")}
+              disabled={blocked("environment") || row.inherited}
               placeholder="app"
               onChange={(event) =>
                 env[1](
                   env[0].map((item, i) =>
                     i === index ? { ...item, value: event.target.value } : item,
+                  ),
+                )
+              }
+            />
+            <Checkbox
+              label={t("compose.field.inherit")}
+              checked={row.inherited}
+              disabled={blocked("environment")}
+              onChange={(event) =>
+                env[1](
+                  env[0].map((item, i) =>
+                    i === index ? { ...item, inherited: event.target.checked } : item,
                   ),
                 )
               }
@@ -400,7 +430,18 @@ function AddService({
   const { t } = useTranslation("docker");
   const [name, setName] = useState("");
   const [image, setImage] = useState("");
-  const valid = isValidServiceName(name);
+  // Two ways this control could change a service the user did not mean to touch: an
+  // existing name writes straight through to that service's image, and an empty image
+  // used to be filled in with a default nobody chose.
+  const shaped = isValidServiceName(name);
+  const taken = name.trim() !== "" && shaped && hasService(content, name.trim());
+  const valid = shaped && !taken && image.trim() !== "";
+  const nameError =
+    name && !shaped
+      ? t("compose.serviceNameHint")
+      : taken
+        ? t("compose.serviceNameTaken")
+        : undefined;
   return (
     <div className="space-y-1.5 rounded-md border border-dashed border-theme-border-primary p-3">
       <p className="text-[11px] font-mono uppercase tracking-wider text-theme-text-muted">
@@ -414,7 +455,7 @@ function AddService({
           value={name}
           disabled={disabled}
           placeholder="worker"
-          error={name && !valid ? t("compose.serviceNameHint") : undefined}
+          error={nameError}
           onChange={(event) => setName(event.target.value)}
           data-testid="compose-new-service-name"
         />

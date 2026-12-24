@@ -5,17 +5,28 @@
  * the whole document — the same failure the daemon.json form fixed. This module reads
  * through plain JS values but writes through `yaml`'s Document (CST) API, so:
  *
- *   - comments, blank lines, key order and quoting outside the section being edited
- *     survive, because those nodes are re-emitted from their original source;
+ *   - comments, key order and scalar quoting outside the section being edited survive.
+ *     The file is re-emitted from the parsed nodes, not copied verbatim, so an inline
+ *     list elsewhere may be re-spaced (`[a, b]` comes back as `[ a, b ]`); a write that
+ *     is decided against returns the text exactly as it came in, so a refusal never
+ *     reformats anything either;
  *   - only the node the user actually touched is replaced (a comment written *inside*
  *     one service's ports list is the one thing that goes with it);
  *   - keys the form does not model (`build`, `deploy`, `depends_on`, `healthcheck`,
  *     …) are reported to the UI as YAML-only instead of being dropped on save.
  *
- * Every mutation re-parses from the text and returns new text. The document never
- * lives in React state, so the textarea and the form are two views of one source of
- * truth and no stale parse can be written back — which is the shape of the bug that
- * let the engine panel save one distribution's file onto another.
+ * The second guarantee needs the first to be more than a slogan. Rewriting one mount
+ * rewrites the whole `ports`/`volumes`/`networks` list, so an entry whose extra settings
+ * the row cannot show (`volume.subpath`, `bind.propagation`, a network `aliases` list, an
+ * inherited environment variable) must stop the write, not be flattened through it: the
+ * file would still pass `docker compose config` and then mount, publish or connect
+ * something different. Those sections are reported as `conflicts`, which disables the
+ * control and points at the YAML view.
+ *
+ * Every mutation re-parses from the text and returns new text. The document never lives
+ * in React state, so the textarea and the form are two views of one source of truth and
+ * no stale parse can be written back — which is the shape of the bug that let the engine
+ * panel save one distribution's file onto another.
  */
 import { Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
 
@@ -35,15 +46,25 @@ export interface VolumeRow {
 export interface EnvRow {
   key: string;
   value: string;
+  /**
+   * `- API_TOKEN` and `API_TOKEN:` take the value from the environment instead of
+   * setting it. Collapsing that into an empty string would make the container run with
+   * the variable set to "" rather than inherited, so the distinction is kept.
+   */
+  inherited: boolean;
 }
 
 export type EnvStyle = "map" | "list";
+/** `command: redis-server -A` is a shell string; `command: [sh, -c, …]` is an argv list. */
+export type CommandStyle = "string" | "list";
 
 export interface ComposeServiceView {
   name: string;
   image: string;
   restart: string;
   command: string;
+  commandArgs: string[];
+  commandStyle: CommandStyle;
   networks: string[];
   ports: PortRow[];
   volumes: VolumeRow[];
@@ -53,9 +74,10 @@ export interface ComposeServiceView {
   /** Keys on this service the form cannot edit; they are preserved, only listed. */
   unmodelled: string[];
   /**
-   * Modelled keys whose value is not something the form can show or write back —
-   * `image: !override [...]`, `ports: 80`. The input is disabled for these instead of
-   * offering to replace a value the user can see nowhere.
+   * Modelled keys whose value the form cannot show and write back unchanged —
+   * `image: !override [...]`, a mount with `volume.subpath`, a network with `aliases`.
+   * The control is disabled for these rather than offering to replace a setting the user
+   * can see nowhere.
    */
   conflicts: string[];
 }
@@ -84,6 +106,11 @@ const MODELLED_SERVICE_KEYS = new Set([
 const MODELLED_TOP_KEYS = new Set(["name", "services", "volumes", "networks"]);
 /** Trailing tokens docker compose accepts in the short volume syntax. */
 const VOLUME_MODES = new Set(["ro", "rw", "bind", "rbind", "lo", "z", "Z"]);
+/** Of those, the two the mount row can show. The rest change behaviour silently. */
+const SHOWN_VOLUME_MODES = new Set(["ro", "rw"]);
+/** Long-form mount keys the row represents. `bind.propagation` and friends are not. */
+const SHOWN_VOLUME_KEYS = new Set(["type", "source", "target", "read_only"]);
+const SHOWN_PORT_KEYS = new Set(["target", "published", "protocol", "host_ip"]);
 
 type Json = Record<string, unknown>;
 
@@ -111,18 +138,81 @@ function isScalarList(value: unknown): boolean {
   return Array.isArray(value) && value.every(isScalarValue);
 }
 
-/** Anything shaped like a list of entries, as opposed to a mapping or a bare scalar. */
-function isListLike(value: unknown): boolean {
-  return Array.isArray(value);
-}
-
 function isPlainMap(value: unknown): value is Json {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function asRows<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
-  if (!Array.isArray(value)) return [];
-  return value.map(parse).filter((row): row is T => row !== null);
+/** Can the mount row hold this entry without losing a setting? */
+export function isVolumeEntrySupported(item: unknown): boolean {
+  if (typeof item === "number") return true;
+  if (typeof item === "string") {
+    const parts = item.trim().split(":");
+    if (parts.length <= 2) return parts.length === 1 || parts.every((p) => p.trim() !== "");
+    // Three or more: the extra position is either a mode we show, or a drive letter.
+    if (parts.length === 3) return SHOWN_VOLUME_MODES.has(parts[2]);
+    if (parts.length === 4 && /^[a-zA-Z]$/.test(parts[0])) return SHOWN_VOLUME_MODES.has(parts[3]);
+    return false;
+  }
+  if (isPlainMap(item)) {
+    return "target" in item && Object.keys(item).every((key) => SHOWN_VOLUME_KEYS.has(key));
+  }
+  return false;
+}
+
+/** Can the port row hold this entry? `mode: ingress` and a port `name` cannot be shown. */
+export function isPortEntrySupported(item: unknown): boolean {
+  if (typeof item === "number") return true;
+  if (typeof item === "string") {
+    const raw = item.trim();
+    if (!raw) return false;
+    const slash = raw.lastIndexOf("/");
+    if (slash !== -1 && !["tcp", "udp"].includes(raw.slice(slash + 1))) return false;
+    return raw.split(":").length <= 3;
+  }
+  if (isPlainMap(item)) {
+    return "target" in item && Object.keys(item).every((key) => SHOWN_PORT_KEYS.has(key));
+  }
+  return false;
+}
+
+/**
+ * A service network may carry `aliases`, `ipv4_address`, `priority`, `mac_address`. Joining
+ * one of those would silently rewire the container, so only a bare name is editable.
+ */
+export function isNetworkEntrySupported(item: unknown): boolean {
+  if (typeof item === "string") return item.trim() !== "";
+  if (isPlainMap(item)) {
+    const keys = Object.keys(item);
+    return keys.length === 1 && isEmptyValue(item[keys[0]]);
+  }
+  return false;
+}
+
+/** `frontend:` and `frontend: {}` both mean "join this network, no options". */
+function isEmptyValue(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  return isPlainMap(value) && Object.keys(value).length === 0;
+}
+
+/** A variable whose value is a list or a mapping is not an environment variable. */
+function isEnvEntrySupported(item: unknown): boolean {
+  return typeof item === "string" || typeof item === "number";
+}
+
+function isEnvValueSupported(value: unknown): boolean {
+  return value === null || value === undefined || isScalarValue(value);
+}
+
+/**
+ * Is the whole section safe to rewrite from rows? An unsupported entry anywhere in it
+ * blocks the write: the row list has no place for that setting, and dropping it would
+ * change what the stack does while still saving cleanly.
+ */
+function sectionEditable(value: unknown, supported: (item: unknown) => boolean): boolean {
+  if (value === undefined || value === null) return true;
+  if (Array.isArray(value)) return value.every(supported);
+  if (isPlainMap(value)) return Object.values(value).every(supported);
+  return false;
 }
 
 /**
@@ -158,9 +248,7 @@ export function parseCompose(text: string): ComposeModel {
   return {
     error: null,
     projectName: asString(root.name),
-    services: keysOf(root.services).map((name) =>
-      parseService(name, (services[name] ?? {}) as Json),
-    ),
+    services: keysOf(root.services).map((name) => parseService(name, services[name])),
     volumeNames: keysOf(root.volumes),
     networkNames: keysOf(root.networks),
     unmodelled: keysOf(root).filter((key) => !MODELLED_TOP_KEYS.has(key)),
@@ -174,19 +262,12 @@ function parseService(name: string, entry: unknown): ComposeServiceView {
   if (!isPlainMap(entry)) {
     return {
       name,
-      image: "",
-      restart: "",
-      command: "",
-      networks: [],
-      ports: [],
-      volumes: [],
-      environment: [],
-      envStyle: "map",
+      ...emptyFields("map"),
       unmodelled: [],
       conflicts: ["service"],
     };
   }
-  const service = entry as Json;
+  const service = entry;
   const rawNetworks = service.networks;
   const networks = Array.isArray(rawNetworks)
     ? rawNetworks.map((item) =>
@@ -200,13 +281,19 @@ function parseService(name: string, entry: unknown): ComposeServiceView {
         const raw = asString(item);
         const index = raw.indexOf("=");
         return index === -1
-          ? { key: raw, value: "" }
-          : { key: raw.slice(0, index), value: raw.slice(index + 1) };
+          ? { key: raw, value: "", inherited: true }
+          : { key: raw.slice(0, index), value: raw.slice(index + 1), inherited: false };
       })
-    : keysOf(environment).map((key) => ({ key, value: asString((environment as Json)[key]) }));
-  const command = Array.isArray(service.command)
-    ? service.command.map(asString).join(" ")
-    : asString(service.command);
+    : keysOf(environment).map((key) => {
+        const raw = (environment as Json)[key];
+        const inherited = raw === null || raw === undefined;
+        return { key, value: inherited ? "" : asString(raw), inherited };
+      });
+  const commandStyle: CommandStyle = Array.isArray(service.command) ? "list" : "string";
+  const commandArgs = Array.isArray(service.command) ? service.command.map(asString) : [];
+  const command =
+    commandStyle === "list" ? commandArgs.join(" ") : asString(service.command);
+
   const conflicts: string[] = [];
   // A modelled key in a shape the input cannot represent stays in the file and is
   // reported, rather than being shown as empty and overwritten with something else.
@@ -216,12 +303,16 @@ function parseService(name: string, entry: unknown): ComposeServiceView {
   if ("command" in service && !(isScalarValue(service.command) || isScalarList(service.command))) {
     conflicts.push("command");
   }
-  if ("ports" in service && !isListLike(service.ports)) conflicts.push("ports");
-  if ("volumes" in service && !isListLike(service.volumes)) conflicts.push("volumes");
-  if ("environment" in service && !isListLike(service.environment) && !isPlainMap(service.environment)) {
+  if ("ports" in service && !sectionEditable(service.ports, isPortEntrySupported)) {
+    conflicts.push("ports");
+  }
+  if ("volumes" in service && !sectionEditable(service.volumes, isVolumeEntrySupported)) {
+    conflicts.push("volumes");
+  }
+  if ("environment" in service && !sectionEditable(service.environment, envEntry(envStyle))) {
     conflicts.push("environment");
   }
-  if ("networks" in service && !isListLike(service.networks) && !isPlainMap(service.networks)) {
+  if ("networks" in service && !sectionEditable(service.networks, isNetworkEntrySupported)) {
     conflicts.push("networks");
   }
   return {
@@ -229,6 +320,8 @@ function parseService(name: string, entry: unknown): ComposeServiceView {
     image: asString(service.image),
     restart: asString(service.restart),
     command,
+    commandArgs,
+    commandStyle,
     networks: networks.filter(Boolean),
     ports: asRows(service.ports, parsePort),
     volumes: asRows(service.volumes, parseVolume),
@@ -237,6 +330,32 @@ function parseService(name: string, entry: unknown): ComposeServiceView {
     unmodelled: keysOf(service).filter((key) => !MODELLED_SERVICE_KEYS.has(key)),
     conflicts,
   };
+}
+
+/** A map section carries values, a list section carries `KEY=VALUE` strings. */
+function envEntry(style: EnvStyle): (item: unknown) => boolean {
+  return style === "list" ? isEnvEntrySupported : isEnvValueSupported;
+}
+
+function emptyFields(envStyle: EnvStyle) {
+  return {
+    image: "",
+    restart: "",
+    command: "",
+    commandArgs: [] as string[],
+    commandStyle: "string" as CommandStyle,
+    networks: [] as string[],
+    ports: [] as PortRow[],
+    volumes: [] as VolumeRow[],
+    environment: [] as EnvRow[],
+    envStyle,
+    conflicts: [] as string[],
+  };
+}
+
+function asRows<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(parse).filter((row): row is T => row !== null);
 }
 
 /** `5432`, `5432:5432`, `127.0.0.1:5432:5432/udp`, or the long mapping form. */
@@ -274,8 +393,14 @@ export function parsePort(item: unknown): PortRow | null {
 
 export function formatPort(row: PortRow): string {
   const protocol = row.protocol && row.protocol !== "tcp" ? `/${row.protocol}` : "";
-  const body = [row.hostIp, row.host, row.container].filter((part) => part !== "").join(":");
-  return `${body}${protocol}`;
+  const hostIp = row.hostIp.trim();
+  const host = row.host.trim();
+  const container = row.container.trim();
+  // `127.0.0.1::80` means "that address, a random host port". Dropping the empty position
+  // writes `127.0.0.1:80`, which docker reads as host port 80 → container port 80 on an
+  // address it then refuses.
+  if (hostIp && !host) return `${hostIp}::${container}${protocol}`;
+  return `${[hostIp, host, container].filter((part) => part !== "").join(":")}${protocol}`;
 }
 
 /** `data:/var/lib/db:ro`, `./local:/in/container`, and the long mapping form. */
@@ -302,7 +427,12 @@ export function parseVolume(item: unknown): VolumeRow | null {
 }
 
 export function formatVolume(row: VolumeRow): string {
-  return `${row.source}:${row.target}${row.readOnly ? ":ro" : ""}`;
+  const target = row.target.trim();
+  const source = row.source.trim();
+  // An anonymous volume is just the container path; `:/data` is an empty source, which
+  // docker rejects and which would block the whole service from saving.
+  const body = source ? `${source}:${target}` : target;
+  return `${body}${row.readOnly ? ":ro" : ""}`;
 }
 
 /**
@@ -310,7 +440,7 @@ export function formatVolume(row: VolumeRow): string {
  * parses is returned untouched — the form is disabled on invalid input, so arriving
  * here means the text changed underneath us and guessing would lose more than waiting.
  */
-function edit(text: string, apply: (doc: Document) => void): string {
+function edit(text: string, apply: (doc: Document) => boolean | void): string {
   let doc: Document;
   try {
     doc = parseDocument(text, { uniqueKeys: false });
@@ -320,7 +450,10 @@ function edit(text: string, apply: (doc: Document) => void): string {
   }
   if (!doc.contents) doc.contents = doc.createNode({});
   try {
-    apply(doc);
+    // `false` means the write was refused: hand back the text exactly as it came in,
+    // because re-emitting a parsed document is not byte-identical even when nothing
+    // changed (an inline list elsewhere prints as `[ a, b ]`).
+    if (apply(doc) === false) return text;
   } catch {
     // A file whose shape defeats the navigators above (a mapping written as a list,
     // say) is returned untouched. Losing the edit is recoverable; losing the file is not.
@@ -379,6 +512,34 @@ function deleteAtPath(doc: Document, path: Path): void {
   if (isMap(holder) || isSeq(holder)) doc.deleteIn(path);
 }
 
+/** The section as it is in the file right now, in plain values. */
+function sectionOf(doc: Document, service: string, key: string): unknown {
+  const data = doc.toJS() as Json | null;
+  const services = (data?.services ?? {}) as Json;
+  const entry = (services?.[service] ?? {}) as Json;
+  return entry?.[key];
+}
+
+/**
+ * Rewrite a list-shaped section, refusing if the current entries carry settings the row
+ * cannot show. The UI disables the control for those cases; this is the same rule applied
+ * where the data is, so no caller can lose information by accident.
+ */
+function rewriteSection(
+  doc: Document,
+  service: string,
+  key: string,
+  supported: (item: unknown) => boolean,
+  value: unknown,
+): boolean {
+  const path = ["services", service, key];
+  const current = sectionOf(doc, service, key);
+  if (!sectionEditable(current, supported)) return false;
+  if (value === null) deleteAtPath(doc, path);
+  else writeIn(doc, path, block(doc, value));
+  return true;
+}
+
 /** Empty values delete the key: `image:` with no value is not valid for compose. */
 export function setServiceField(
   text: string,
@@ -387,24 +548,64 @@ export function setServiceField(
   value: string,
 ): string {
   return edit(text, (doc) => {
+    if (field === "command") {
+      // Writing a string over an argv list changes exec form into shell form: the
+      // arguments stop being arguments. That command is edited as a list, or in YAML.
+      const current = sectionOf(doc, service, "command");
+      if (Array.isArray(current)) return false;
+    }
     if (value.trim()) writeIn(doc, ["services", service, field], value);
     else deleteAtPath(doc, ["services", service, field]);
   });
 }
 
+/** Exec-form command: one argument per entry, boundaries kept. */
+export function setServiceCommandArgs(
+  text: string,
+  service: string,
+  args: string[],
+): string {
+  return edit(text, (doc) => {
+    const current = sectionOf(doc, service, "command");
+    if (current !== undefined && current !== null && !Array.isArray(current)) return false;
+    const useful = args.map((arg) => arg.trim()).filter((arg) => arg !== "");
+    return rewriteSection(
+      doc,
+      service,
+      "command",
+      (item) => isScalarValue(item),
+      useful.length ? useful : null,
+    );
+  });
+}
+
 export function setServicePorts(text: string, service: string, rows: PortRow[]): string {
   return edit(text, (doc) => {
-    const useful = rows.filter((row) => row.container.trim() !== "");
-    if (!useful.length) deleteAtPath(doc, ["services", service, "ports"]);
-    else writeIn(doc, ["services", service, "ports"], block(doc, useful.map(formatPort)));
+    const useful = rows
+      .map((row) => ({ ...row, container: row.container.trim() }))
+      .filter((row) => row.container !== "");
+    return rewriteSection(
+      doc,
+      service,
+      "ports",
+      isPortEntrySupported,
+      useful.length ? useful.map(formatPort) : null,
+    );
   });
 }
 
 export function setServiceVolumes(text: string, service: string, rows: VolumeRow[]): string {
   return edit(text, (doc) => {
-    const useful = rows.filter((row) => row.target.trim() !== "");
-    if (!useful.length) deleteAtPath(doc, ["services", service, "volumes"]);
-    else writeIn(doc, ["services", service, "volumes"], block(doc, useful.map(formatVolume)));
+    const useful = rows
+      .map((row) => ({ ...row, target: row.target.trim(), source: row.source.trim() }))
+      .filter((row) => row.target !== "");
+    return rewriteSection(
+      doc,
+      service,
+      "volumes",
+      isVolumeEntrySupported,
+      useful.length ? useful.map(formatVolume) : null,
+    );
   });
 }
 
@@ -420,34 +621,69 @@ export function setServiceEnvironment(
   style: EnvStyle,
 ): string {
   return edit(text, (doc) => {
-    const filled = rows.filter((row) => row.key.trim() !== "");
+    const filled = rows
+      .map((row) => ({ ...row, key: row.key.trim() }))
+      .filter((row) => row.key !== "");
     const path = ["services", service, "environment"];
-    if (!filled.length) deleteAtPath(doc, path);
-    else if (style === "list") {
-      writeIn(doc, path, block(doc, filled.map((row) => `${row.key}=${row.value}`)));
-    } else {
+    const current = sectionOf(doc, service, "environment");
+    if (!sectionEditable(current, envEntry(style))) return false;
+    if (!filled.length) {
+      deleteAtPath(doc, path);
+      return;
+    }
+    if (style === "list") {
       writeIn(
         doc,
         path,
-        block(doc, Object.fromEntries(filled.map((row) => [row.key, row.value]))),
+        block(
+          doc,
+          filled.map((row) => (row.inherited ? row.key : `${row.key}=${row.value}`)),
+        ),
+      );
+    } else {
+      // A null value is how compose spells "inherit this from the environment".
+      writeIn(
+        doc,
+        path,
+        block(
+          doc,
+          Object.fromEntries(filled.map((row) => [row.key, row.inherited ? null : row.value])),
+        ),
       );
     }
+    return true;
   });
 }
 
 export function setServiceNetworks(text: string, service: string, names: string[]): string {
   return edit(text, (doc) => {
-    const useful = names.filter((name) => name.trim() !== "");
-    const path = ["services", service, "networks"];
-    if (!useful.length) deleteAtPath(doc, path);
-    else writeIn(doc, path, block(doc, useful));
+    const useful = names.map((name) => name.trim()).filter((name) => name !== "");
+    return rewriteSection(
+      doc,
+      service,
+      "networks",
+      isNetworkEntrySupported,
+      useful.length ? useful : null,
+    );
   });
 }
 
-/** On an empty file this creates the whole `services:` tree. */
+/** Already in the file? `addService` must not quietly re-point an existing service. */
+export function hasService(text: string, name: string): boolean {
+  return parseCompose(text).services.some((service) => service.name === name);
+}
+
+/**
+ * Add a service. Refuses an existing name (which would overwrite that service's image)
+ * and an empty one (which would invent an image the user never chose); on an empty file
+ * this creates the whole `services:` tree.
+ */
 export function addService(text: string, name: string, image: string): string {
+  const serviceName = name.trim();
+  const imageName = image.trim();
+  if (!isValidServiceName(serviceName) || !imageName || hasService(text, serviceName)) return text;
   return edit(text, (doc) => {
-    writeIn(doc, ["services", name, "image"], image || "nginx:latest");
+    writeIn(doc, ["services", serviceName, "image"], imageName);
   });
 }
 
@@ -492,4 +728,4 @@ export const emptyPortRow = (): PortRow => ({
   protocol: "tcp",
 });
 export const emptyVolumeRow = (): VolumeRow => ({ source: "", target: "", readOnly: false });
-export const emptyEnvRow = (): EnvRow => ({ key: "", value: "" });
+export const emptyEnvRow = (): EnvRow => ({ key: "", value: "", inherited: false });

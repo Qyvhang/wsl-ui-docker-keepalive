@@ -302,8 +302,11 @@
       "variable": "变量",
       "value": "值",
       "volumeNames": "命名数据卷",
-      "networkNames": "已定义网络"
-    }
+      "networkNames": "已定义网络",
+      "inherit": "来自环境变量"
+    },
+    "serviceNameTaken": "文件中已有同名服务。",
+    "addArgument": "添加参数"
   },
   "engineConfig": {
     "title": "daemon.json",

@@ -302,8 +302,11 @@
       "variable": "المتغير",
       "value": "القيمة",
       "volumeNames": "الأحجام المسماة",
-      "networkNames": "الشبكات المعرفة"
-    }
+      "networkNames": "الشبكات المعرفة",
+      "inherit": "من البيئة"
+    },
+    "serviceNameTaken": "توجد خدمة بهذا الاسم في الملف بالفعل.",
+    "addArgument": "إضافة وسيط"
   },
   "engineConfig": {
     "title": "daemon.json",

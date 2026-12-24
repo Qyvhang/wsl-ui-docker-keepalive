@@ -302,8 +302,11 @@
       "variable": "Değişken",
       "value": "Değer",
       "volumeNames": "Adlı birimler",
-      "networkNames": "Tanımlı ağlar"
-    }
+      "networkNames": "Tanımlı ağlar",
+      "inherit": "Ortamdan"
+    },
+    "serviceNameTaken": "Bu ada sahip bir servis zaten dosyada var.",
+    "addArgument": "Bağımsız değişken ekle"
   },
   "engineConfig": {
     "title": "daemon.json",

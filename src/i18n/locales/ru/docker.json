@@ -302,8 +302,11 @@
       "variable": "Переменная",
       "value": "Значение",
       "volumeNames": "Именованные тома",
-      "networkNames": "Определённые сети"
-    }
+      "networkNames": "Определённые сети",
+      "inherit": "Из окружения"
+    },
+    "serviceNameTaken": "Сервис с таким именем уже есть в файле.",
+    "addArgument": "Добавить аргумент"
   },
   "engineConfig": {
     "title": "daemon.json",

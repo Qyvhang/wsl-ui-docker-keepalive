@@ -302,8 +302,11 @@
       "variable": "Zmienna",
       "value": "Wartość",
       "volumeNames": "Wolumeny nazwane",
-      "networkNames": "Zdefiniowane sieci"
-    }
+      "networkNames": "Zdefiniowane sieci",
+      "inherit": "Z środowiska"
+    },
+    "serviceNameTaken": "Usługa o tej nazwie już jest w pliku.",
+    "addArgument": "Dodaj argument"
   },
   "engineConfig": {
     "title": "daemon.json",

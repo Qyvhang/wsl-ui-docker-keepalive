@@ -9,6 +9,7 @@ import {
   removeService,
   setProjectName,
   setProjectResource,
+  setServiceCommandArgs,
   setServiceEnvironment,
   setServiceField,
   setServiceNetworks,
@@ -53,8 +54,8 @@ describe("parseCompose", () => {
     expect(web.restart).toBe("unless-stopped");
     expect(web.ports).toEqual([{ hostIp: "127.0.0.1", host: "8080", container: "80", protocol: "tcp" }]);
     expect(db.environment).toEqual([
-      { key: "POSTGRES_USER", value: "app" },
-      { key: "POSTGRES_PASSWORD", value: "change-me" },
+      { key: "POSTGRES_USER", value: "app", inherited: false },
+      { key: "POSTGRES_PASSWORD", value: "change-me", inherited: false },
     ]);
     expect(db.volumes).toEqual([{ source: "db_data", target: "/var/lib/postgresql/data", readOnly: false }]);
     expect(model.volumeNames).toEqual(["db_data"]);
@@ -153,12 +154,12 @@ describe("mutations", () => {
   });
 
   it("keeps the environment spelling the file already used", () => {
-    const mapStyle = setServiceEnvironment(STACK, "db", [{ key: "POSTGRES_DB", value: "app" }], "map");
+    const mapStyle = setServiceEnvironment(STACK, "db", [{ key: "POSTGRES_DB", value: "app", inherited: false }], "map");
     expect(mapStyle).toMatch(/environment:\n\s+POSTGRES_DB: app/);
     expect(mapStyle).not.toContain("POSTGRES_DB=app");
 
     const listSource = "services:\n  api:\n    environment:\n      - A=1\n";
-    const listStyle = setServiceEnvironment(listSource, "api", [{ key: "A", value: "2" }], "list");
+    const listStyle = setServiceEnvironment(listSource, "api", [{ key: "A", value: "2", inherited: false }], "list");
     expect(listStyle).toContain("- A=2");
     expect(listStyle).not.toMatch(/A:\s*2/);
   });
@@ -225,5 +226,132 @@ describe("mutations", () => {
   it("is idempotent: re-reading a written value changes nothing further", () => {
     const once = setServiceField(STACK, "web", "image", "nginx:1.29");
     expect(setServiceField(once, "web", "image", "nginx:1.29")).toBe(once);
+  });
+});
+
+/**
+ * Rewriting one mount rewrites its whole list, so an entry carrying a setting the row
+ * cannot show has to stop the write instead of being flattened through it: the file would
+ * still pass `docker compose config` and then mount, publish or connect something
+ * different.
+ */
+describe("entries the row cannot show", () => {
+  const mountWithOptions = `services:
+  web:
+    image: nginx
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
+        bind:
+          propagation: rslave
+`;
+
+  it("refuses to rewrite a mount whose settings it does not show", () => {
+    expect(parseCompose(mountWithOptions).services[0].conflicts).toContain("volumes");
+    expect(
+      setServiceVolumes(mountWithOptions, "web", [
+        { source: "other", target: "/other", readOnly: false },
+      ]),
+    ).toBe(mountWithOptions);
+  });
+
+  it("refuses to flatten a network that carries options", () => {
+    const source = `services:
+  web:
+    image: nginx
+    networks:
+      frontend:
+        aliases: [web.local]
+      back:
+`;
+    expect(parseCompose(source).services[0].conflicts).toContain("networks");
+    // Dropping `back` used to rewrite the retained network as a bare name, deleting its
+    // aliases — valid YAML, valid config, a different container.
+    expect(setServiceNetworks(source, "web", ["back"])).toBe(source);
+  });
+
+  it("refuses to rewrite a port entry it cannot represent", () => {
+    const source = `services:
+  web:
+    image: nginx
+    ports:
+      - target: 80
+        published: "8080"
+        name: web
+`;
+    expect(parseCompose(source).services[0].conflicts).toContain("ports");
+    expect(setServicePorts(source, "web", [])).toBe(source);
+  });
+
+  it("keeps an inherited environment variable inherited", () => {
+    const list = "services:\n  api:\n    image: node\n    environment:\n      - API_TOKEN\n      - PORT=3000\n";
+    const rows = parseCompose(list).services[0].environment;
+    expect(rows).toEqual([
+      { key: "API_TOKEN", value: "", inherited: true },
+      { key: "PORT", value: "3000", inherited: false },
+    ]);
+    const next = setServiceEnvironment(list, "api", [...rows, { key: "DEBUG", value: "1", inherited: false }], "list");
+    expect(next).toContain("- API_TOKEN");
+    // `API_TOKEN=` sets it empty, which stops compose reading it from the environment.
+    expect(next).not.toContain("API_TOKEN=");
+
+    const map = "services:\n  api:\n    image: node\n    environment:\n      API_TOKEN:\n      PORT: \"3000\"\n";
+    const mapRows = parseCompose(map).services[0].environment;
+    expect(mapRows[0].inherited).toBe(true);
+    const mapNext = setServiceEnvironment(map, "api", mapRows, "map");
+    // An empty map entry is written `API_TOKEN: null`; either spelling means "inherit".
+    expect(mapNext).toMatch(/API_TOKEN: (null|)/);
+    expect(mapNext).not.toContain('API_TOKEN: ""');
+    expect(parseCompose(mapNext).services[0].environment[0].inherited).toBe(true);
+  });
+
+  it("keeps an argv command as argv", () => {
+    const source = 'services:\n  web:\n    image: nginx\n    command: ["sh", "-c", "sleep 3600"]\n';
+    const view = parseCompose(source).services[0];
+    expect(view.commandStyle).toBe("list");
+    expect(view.commandArgs).toEqual(["sh", "-c", "sleep 3600"]);
+    // Writing a string over the list turns exec form into shell form: `sh` would get
+    // `sleep` as its script and `7200` as a separate argument.
+    expect(setServiceField(source, "web", "command", "sh -c sleep 7200")).toBe(source);
+    const next = setServiceCommandArgs(source, "web", ["sh", "-c", "sleep 7200"]);
+    expect(parseCompose(next).services[0].commandArgs).toEqual(["sh", "-c", "sleep 7200"]);
+    // Argument boundaries survive: the third entry stays one entry, not two.
+    expect(next).toContain("- sleep 7200");
+  });
+
+  it("writes an anonymous volume without an empty source", () => {
+    const source = "services:\n  web:\n    image: nginx\n    volumes:\n      - /data\n";
+    const view = parseCompose(source).services[0];
+    expect(view.volumes).toEqual([{ source: "", target: "/data", readOnly: false }]);
+    const next = setServiceVolumes(source, "web", [
+      ...view.volumes,
+      { source: "cache", target: "/cache", readOnly: true },
+    ]);
+    expect(next).toContain("- /data");
+    // `:/data` is an empty source, which compose rejects — so one anonymous volume used
+    // to make every mount edit unsavable.
+    expect(next).not.toContain(":/data");
+  });
+
+  it("keeps a random host port a random host port", () => {
+    expect(formatPort({ hostIp: "127.0.0.1", host: "", container: "80", protocol: "tcp" })).toBe(
+      "127.0.0.1::80",
+    );
+    const source = "services:\n  web:\n    image: nginx\n    ports:\n      - 127.0.0.1::80\n";
+    const view = parseCompose(source).services[0];
+    expect(view.ports).toEqual([{ hostIp: "127.0.0.1", host: "", container: "80", protocol: "tcp" }]);
+    expect(setServicePorts(source, "web", view.ports)).toBe(source);
+  });
+
+  it("will not write through an existing service when adding a new one", () => {
+    const source = "services:\n  web:\n    image: nginx:1.27\n";
+    // Typing the name of a service that is already there used to change that service.
+    expect(addService(source, "web", "redis:7")).toBe(source);
+    // And a blank image used to be filled in with one nobody chose.
+    expect(addService(source, "api", "")).toBe(source);
+    const next = addService(source, "api", " redis:7 ");
+    expect(parseCompose(next).services.map((service) => service.name)).toEqual(["web", "api"]);
+    expect(next).toContain("image: redis:7");
   });
 });

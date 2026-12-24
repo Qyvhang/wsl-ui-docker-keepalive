@@ -302,8 +302,11 @@
       "variable": "変数",
       "value": "値",
       "volumeNames": "名前付きボリューム",
-      "networkNames": "定義済みネットワーク"
-    }
+      "networkNames": "定義済みネットワーク",
+      "inherit": "環境変数から"
+    },
+    "serviceNameTaken": "この名前のサービスはすでにファイルにあります。",
+    "addArgument": "引数を追加"
   },
   "engineConfig": {
     "title": "daemon.json",
