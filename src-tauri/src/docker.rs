@@ -913,6 +913,12 @@ if [ -n "$fast" ]; then
   fi
 fi
 
+errfile=$(mktemp 2>/dev/null) || errfile=""
+if [ -z "$errfile" ]; then
+  errfile="/tmp/wslui-snapshot.$$.err"
+fi
+trap 'rm -f "$errfile"' 0
+
 info=$(docker info --format '{{json .}}' 2>&1)
 if [ $? -ne 0 ]; then
   printf '@@ENGINE:err\n%s\n' "$info"
@@ -922,27 +928,53 @@ printf '@@ENGINE:ok\n%s\n' "$info"
 
 dump() {
   name=$1; type=$2; shift 2
-  ids=$("$@" 2>/dev/null)
+  ids=$("$@" 2>"$errfile")
   if [ $? -ne 0 ]; then
-    err=$("$@" 2>&1 >/dev/null)
-    printf '@@%s:err\n%s\n' "$name" "$err"
+    printf '@@%s:err\n%s\n' "$name" "$(cat "$errfile" 2>/dev/null)"
     exit 0
   fi
   if [ -z "$ids" ]; then printf '@@%s:ok\n[]\n' "$name"; return 0; fi
-  out=$(docker inspect --type "$type" $ids 2>/dev/null)
+  set -- $ids
+  if [ $# -gt 100 ]; then
+    # Inspect in batches of 100 ids so large hosts stay well below ARG_MAX.
+    acc=""; sep=""
+    while [ $# -gt 0 ]; do
+      batch=""; n=0
+      while [ $# -gt 0 ] && [ $n -lt 100 ]; do batch="$batch $1"; shift; n=$((n+1)); done
+      chunk=$(docker inspect --type "$type" $batch 2>"$errfile")
+      rc=$?
+      if [ $rc -ne 0 ] && [ -z "$chunk" ]; then
+        err=$(cat "$errfile" 2>/dev/null)
+        case "$err" in
+          *"No such"*|*"no such"*) continue ;;
+          *) printf '@@%s:err\n%s\n' "$name" "$err"; exit 0 ;;
+        esac
+      fi
+      inner=$(printf '%s' "$chunk" | tr -d '\n')
+      inner=${inner#[}
+      inner=${inner%]}
+      if [ -n "$inner" ]; then
+        acc="$acc$sep$inner"
+        sep=","
+      fi
+    done
+    printf '@@%s:ok\n[%s]\n' "$name" "$acc"
+    return 0
+  fi
+  out=$(docker inspect --type "$type" $ids 2>"$errfile")
   if [ -n "$out" ]; then
     printf '@@%s:ok\n%s\n' "$name" "$out"
-  else
-    err=$(docker inspect --type "$type" $ids 2>&1 >/dev/null)
-    case "$err" in
-      *"No such"*|*"no such"*)
-        # Every listed object vanished before inspect ran; an empty list is
-        # the truthful answer, not a failure.
-        printf '@@%s:ok\n[]\n' "$name" ;;
-      *)
-        printf '@@%s:err\n%s\n' "$name" "$err" ;;
-    esac
+    return 0
   fi
+  err=$(cat "$errfile" 2>/dev/null)
+  case "$err" in
+    *"No such"*|*"no such"*)
+      # Every listed object vanished before inspect ran; an empty list is
+      # the truthful answer, not a failure.
+      printf '@@%s:ok\n[]\n' "$name" ;;
+    *)
+      printf '@@%s:err\n%s\n' "$name" "$err" ;;
+  esac
 }
 
 dump CONTAINERS container docker ps -aq --no-trunc
@@ -1046,6 +1078,40 @@ fn parse_volume_list(body: &str) -> Result<Vec<Value>, DockerError> {
     }
 }
 
+/// Build network-attachment lists from `/containers/json`'s
+/// `NetworkSettings.Networks`, so the Networks tab never depends on whether
+/// the `/networks` list fills in its own `Containers` map (some engines
+/// return it empty in the list response).
+fn network_attachments(containers: &[Value]) -> HashMap<String, Vec<DockerNetworkContainer>> {
+    let mut map: HashMap<String, Vec<DockerNetworkContainer>> = HashMap::new();
+    for container in containers {
+        let Some(networks) = container
+            .pointer("/NetworkSettings/Networks")
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        let id = str_at(container, "/Id").unwrap_or_default();
+        let name = str_at(container, "/Names/0")
+            .unwrap_or_default()
+            .trim_start_matches('/')
+            .to_string();
+        for (net_name, endpoint) in networks {
+            let entry = DockerNetworkContainer {
+                id: id.clone(),
+                name: name.clone(),
+                ipv4: str_at(endpoint, "/IPAddress").unwrap_or_default(),
+                ipv6: str_at(endpoint, "/GlobalIPv6Address").unwrap_or_default(),
+            };
+            let keys = [str_at(endpoint, "/NetworkID"), Some(net_name.clone())];
+            for key in keys.into_iter().flatten() {
+                map.entry(key).or_default().push(entry.clone());
+            }
+        }
+    }
+    map
+}
+
 fn snapshot_http_resources(
     distro: &str,
     sections: &[(String, String, String)],
@@ -1063,11 +1129,25 @@ fn snapshot_http_resources(
     let images = parse_json_array(snapshot_body(distro, sections, "IMAGES")?, "images")?;
     let volumes = parse_volume_list(snapshot_body(distro, sections, "VOLUMES")?)?;
     let networks = parse_json_array(snapshot_body(distro, sections, "NETWORKS")?, "networks")?;
+
+    let containers = dedupe_values(containers, "/Id");
+    let attachments = network_attachments(&containers);
+    let networks = dedupe_values(networks, "/Id")
+        .into_iter()
+        .map(|value| {
+            let mut network = parse_network(value);
+            if let Some(derived) = attachments
+                .get(&network.id)
+                .or_else(|| attachments.get(&network.name))
+            {
+                network.containers = derived.clone();
+            }
+            network
+        })
+        .collect();
+
     Ok((
-        dedupe_values(containers, "/Id")
-            .iter()
-            .map(parse_container_http)
-            .collect(),
+        containers.iter().map(parse_container_http).collect(),
         dedupe_values(images, "/Id")
             .iter()
             .map(parse_image_http)
@@ -1076,10 +1156,7 @@ fn snapshot_http_resources(
             .into_iter()
             .map(parse_volume)
             .collect(),
-        dedupe_values(networks, "/Id")
-            .into_iter()
-            .map(parse_network)
-            .collect(),
+        networks,
     ))
 }
 
@@ -1266,10 +1343,11 @@ struct StatsStream {
 #[derive(Default)]
 struct StatsHub {
     streams: HashMap<String, StatsStream>,
-    /// Highest cancelled session id per distro: a start that registers with a
-    /// session at or below this was already stopped by its requester (the
-    /// stop arrived before the spawn finished) and must be discarded.
-    cancelled: HashMap<String, u64>,
+    /// Sessions whose stop arrived before their start finished spawning; the
+    /// late start consumes its entry here and discards itself. Exact ids (not
+    /// a high-water mark) so session-number reuse after a webview reload can
+    /// never be suppressed.
+    cancelled: HashMap<String, HashSet<u64>>,
     /// Bumped by `stop_all_stats_streams` (Docker window / app exit); a start
     /// that captured an older value belongs to a closed window and never
     /// registers.
@@ -1289,14 +1367,14 @@ fn kill_child(mut child: std::process::Child) {
 fn stop_stats_stream(distro: &str, session: u64) {
     let stream = {
         let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
-        let cancelled = hub.cancelled.entry(distro.to_string()).or_insert(0);
-        if session > *cancelled {
-            *cancelled = session;
-        }
         let current = hub.streams.get(distro).map(|stream| stream.session);
         if current == Some(session) {
             hub.streams.remove(distro)
         } else {
+            hub.cancelled
+                .entry(distro.to_string())
+                .or_default()
+                .insert(session);
             None
         }
     };
@@ -1531,12 +1609,16 @@ pub async fn docker_stats_start(
             ));
         };
 
-        // Register only if this start still owns the window and its session
-        // was not already cancelled by a stop that raced the spawn.
+        // Register only if this start still owns the window and this exact
+        // session was not already cancelled by a stop that raced the spawn.
         let replaced = {
             let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
-            let cancelled = hub.cancelled.get(&distro).copied().unwrap_or(0);
-            if hub.epoch != epoch || session <= cancelled {
+            let was_cancelled = hub
+                .cancelled
+                .get_mut(&distro)
+                .map(|sessions| sessions.remove(&session))
+                .unwrap_or(false);
+            if hub.epoch != epoch || was_cancelled {
                 drop(hub);
                 kill_child(child);
                 return Ok(());
@@ -1582,8 +1664,10 @@ pub async fn docker_stats_start(
 }
 
 #[tauri::command]
-pub fn docker_stats_stop(distro: String, session: u64) {
+pub fn docker_stats_stop(distro: String, session: u64) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
     stop_stats_stream(&distro, session);
+    Ok(())
 }
 
 // ==================== Tests ====================
@@ -2109,5 +2193,28 @@ mod tests {
         let error = parse_snapshot("Ubuntu", stdout).expect_err("missing Volumes must surface");
 
         assert_eq!(error.kind, DockerErrorKind::Parse);
+    }
+
+    #[test]
+    fn http_snapshot_derives_network_attachments_from_containers() {
+        let stdout = concat!(
+            "@@FORMAT:http\n",
+            "@@ENGINE:ok\n{\"ServerVersion\":\"29.10.2\"}\n",
+            "@@CONTAINERS:ok\n[{\"Id\":\"abc123\",\"Names\":[\"/web\"],\"Image\":\"nginx\",",
+            "\"State\":\"running\",\"Status\":\"Up 1 hour\",\"Labels\":{},\"Ports\":[],",
+            "\"NetworkSettings\":{\"Networks\":{\"bridge\":{\"NetworkID\":\"n1\",",
+            "\"IPAddress\":\"172.17.0.2\",\"GlobalIPv6Address\":\"\"}}}}]\n",
+            "@@IMAGES:ok\n[]\n",
+            "@@VOLUMES:ok\n{\"Volumes\":[]}\n",
+            "@@NETWORKS:ok\n[{\"Id\":\"n1\",\"Name\":\"bridge\",\"Driver\":\"bridge\",",
+            "\"Scope\":\"local\",\"Internal\":false,\"Containers\":{}}]\n",
+        );
+
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("http snapshot should parse");
+
+        let network = &snapshot.networks[0];
+        assert_eq!(network.containers.len(), 1);
+        assert_eq!(network.containers[0].name, "web");
+        assert_eq!(network.containers[0].ipv4, "172.17.0.2");
     }
 }

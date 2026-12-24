@@ -68,9 +68,12 @@ export const usePreflightStore = create<PreflightStore>((set, get) => ({
 
       info(`[preflightStore] Preflight result: ${status.status} (ready: ${ready})`);
 
+      // Publish the result immediately (banner + polling gate) but keep
+      // `isChecking` true until the in-flight list has settled: otherwise a
+      // retry started from the banner while this call waits would have its
+      // fresh cards wiped by the cleanup below.
       set({
         status,
-        isChecking: false,
         hasChecked: true,
         isReady: ready,
         title: getPreflightTitle(status),
@@ -88,6 +91,7 @@ export const usePreflightStore = create<PreflightStore>((set, get) => ({
         await listPromise.catch(() => undefined);
         useDistroStore.getState().clearDistributions();
       }
+      set({ isChecking: false });
     } catch (error) {
       // If the check itself fails, treat as unknown error
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -100,7 +104,6 @@ export const usePreflightStore = create<PreflightStore>((set, get) => ({
 
       set({
         status,
-        isChecking: false,
         hasChecked: true,
         isReady: false,
         title: getPreflightTitle(status),
@@ -111,6 +114,7 @@ export const usePreflightStore = create<PreflightStore>((set, get) => ({
       // Clear stale distributions since preflight failed
       await listPromise.catch(() => undefined);
       useDistroStore.getState().clearDistributions();
+      set({ isChecking: false });
     }
   },
 
