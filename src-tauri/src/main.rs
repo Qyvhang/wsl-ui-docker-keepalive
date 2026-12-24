@@ -632,6 +632,11 @@ fn main() {
             docker::docker_image_pull_stop,
             docker::docker_system_df,
             docker::docker_prune_system,
+            docker::docker_compose_read,
+            docker::docker_compose_save,
+            docker::docker_compose_delete,
+            docker::docker_compose_action,
+            docker::docker_compose_logs_start,
             docker::open_docker_window,
             docker::docker_window_target,
         ])

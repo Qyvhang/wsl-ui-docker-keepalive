@@ -13,6 +13,9 @@ const { service } = vi.hoisted(() => ({
     createVolume: vi.fn(),
     createNetwork: vi.fn(),
     pruneSystem: vi.fn(),
+    composeAction: vi.fn(),
+    composeSave: vi.fn(),
+    composeDelete: vi.fn(),
     removeImage: vi.fn(),
     pruneImages: vi.fn(),
     removeVolume: vi.fn(),
@@ -511,4 +514,15 @@ describe("dockerStore", () => {
     expect(useDockerStore.getState().pendingAction).toBeNull();
   });
 
+  it("runs compose actions and validates saves through the same lock", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+    service.composeAction.mockResolvedValueOnce("started");
+    service.composeSave.mockResolvedValueOnce(undefined);
+
+    expect(await useDockerStore.getState().composeAction("Ubuntu", "site", "up", false)).toBe(true);
+    expect(service.composeAction).toHaveBeenCalledWith("Ubuntu", "site", "up", false, false);
+    expect(await useDockerStore.getState().composeSave("Ubuntu", "site", "services: {}", false)).toBe(true);
+    expect(service.composeSave).toHaveBeenCalledWith("Ubuntu", "site", "services: {}", false);
+    expect(useDockerStore.getState().pendingAction).toBeNull();
+  });
 });

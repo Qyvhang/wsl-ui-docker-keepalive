@@ -123,7 +123,8 @@
     "containers": "容器",
     "images": "镜像",
     "volumes": "数据卷",
-    "networks": "网络"
+    "networks": "网络",
+    "stacks": "编排"
   },
   "state": {
     "running": "运行中",
@@ -242,5 +243,35 @@
     "cancel": "取消",
     "done": "拉取完成",
     "waiting": "等待镜像仓库响应…"
+  },
+  "compose": {
+    "unavailableTitle": "Docker Compose 不可用",
+    "unavailable": "需要发行版内有 docker compose 插件（Docker 20.10+）或旧版 docker-compose 可执行文件。",
+    "unavailableCommands": "sudo apt install docker-compose-plugin\n# 或旧版：\nsudo apt install docker-compose",
+    "new": "新建编排",
+    "empty": "还没有 Compose 编排。可以从模板新建，也可以直接按项目名编辑已有项目。",
+    "containersCount": "{{count}} 个容器",
+    "runningCount": "{{count}} 个运行中",
+    "up": "启动",
+    "pull": "拉取镜像",
+    "stop": "停止",
+    "restart": "重启",
+    "logs": "日志",
+    "edit": "编辑",
+    "delete": "删除编排",
+    "editorNewTitle": "新建编排",
+    "editorTitle": "编辑编排 — {{project}}",
+    "project": "项目名",
+    "projectHint": "小写字母、数字、点、下划线和连字符，最长 64 个字符。",
+    "template": "模板",
+    "templateNone": "空文件",
+    "contentPlaceholder": "services:\n  web:\n    image: nginx:1.27",
+    "saveNote": "保存会写入 ~/.wsl-ui/compose/<project>/docker-compose.yaml，并用 docker compose config 校验。",
+    "save": "保存",
+    "saving": "校验中…",
+    "logsTitle": "日志 — {{project}}",
+    "logsEmpty": "还没有日志输出。",
+    "deleteTitle": "删除编排",
+    "deleteMessage": "停止编排 \"{{project}}\" 并删除它的 Compose 文件？容器和网络会被移除，命名卷保留。"
   }
 }

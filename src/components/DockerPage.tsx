@@ -33,6 +33,7 @@ import type {
 import { dockerService, normalizeDockerError } from "../services/dockerService";
 import { wslService } from "../services/wslService";
 import { setupCommandsFor } from "./dockerSetup";
+import { DockerComposePanel } from "./DockerComposePanel";
 import { useNotificationStore } from "../store/notificationStore";
 import { Button, IconButton } from "./ui/Button";
 import { Modal } from "./ui/Modal";
@@ -76,7 +77,7 @@ interface ConfirmState {
   onConfirm: (distro: string) => void;
 }
 
-const TAB_IDS: DockerTab[] = ["containers", "images", "volumes", "networks"];
+const TAB_IDS: DockerTab[] = ["containers", "images", "volumes", "networks", "stacks"];
 
 /**
  * Session id for stats streams (compared in Rust). Time-based so a window
@@ -1481,6 +1482,10 @@ export function DockerPage() {
   const updateContainer = useDockerStore((s) => s.updateContainer);
   const renameContainer = useDockerStore((s) => s.renameContainer);
   const createNetwork = useDockerStore((s) => s.createNetwork);
+  const compose = useDockerStore((s) => s.compose);
+  const composeAction = useDockerStore((s) => s.composeAction);
+  const composeSave = useDockerStore((s) => s.composeSave);
+  const composeDelete = useDockerStore((s) => s.composeDelete);
   const removeImage = useDockerStore((s) => s.removeImage);
   const pruneImages = useDockerStore((s) => s.pruneImages);
   const removeVolume = useDockerStore((s) => s.removeVolume);
@@ -1832,11 +1837,20 @@ export function DockerPage() {
     [askConfirm, doContainerAction, t],
   );
 
+  const composeProjects = useMemo(() => {
+    const projects = new Set<string>();
+    for (const container of containers) {
+      if (container.composeProject) projects.add(container.composeProject);
+    }
+    return projects;
+  }, [containers]);
+
   const tabCounts: Record<DockerTab, number> = {
     containers: containers.length,
     images: images.length,
     volumes: volumes.length,
     networks: networks.length,
+    stacks: composeProjects.size,
   };
 
   const tabIcon: Record<DockerTab, ReactNode> = {
@@ -1844,6 +1858,7 @@ export function DockerPage() {
     images: <GridIcon size="sm" />,
     volumes: <FolderIcon size="sm" />,
     networks: <NetworkIcon size="sm" />,
+    stacks: <GridIcon size="sm" />,
   };
 
   const renderTabBar = () => (
@@ -2366,6 +2381,17 @@ export function DockerPage() {
             {tab === "images" && renderImages()}
             {tab === "volumes" && renderVolumes()}
             {tab === "networks" && renderNetworks()}
+            {tab === "stacks" && distro && (
+              <DockerComposePanel
+                distro={distro}
+                containers={containers}
+                compose={compose}
+                busy={busy}
+                onAction={composeAction}
+                onSave={composeSave}
+                onDelete={composeDelete}
+              />
+            )}
           </div>
         )}
       </main>

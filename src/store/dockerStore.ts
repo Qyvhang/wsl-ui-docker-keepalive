@@ -13,6 +13,8 @@ import { dockerService, normalizeDockerError } from "../services/dockerService";
 import i18n from "../i18n";
 import { useNotificationStore } from "./notificationStore";
 import type {
+  ComposeActionName,
+  ComposeTool,
   ContainerActionName,
   ContainerCreateSpec,
   ContainerUpdateSpec,
@@ -26,7 +28,7 @@ import type {
   NetworkCreateSpec,
 } from "../types/docker";
 
-export type DockerTab = "containers" | "images" | "volumes" | "networks";
+export type DockerTab = "containers" | "images" | "volumes" | "networks" | "stacks";
 
 export interface DockerStore {
   distro: string | null;
@@ -36,6 +38,7 @@ export interface DockerStore {
   images: DockerImage[];
   volumes: DockerVolume[];
   networks: DockerNetwork[];
+  compose: ComposeTool;
   loading: boolean;
   error: DockerError | null;
   /** Where the current error came from; silent refreshes only clear refresh errors. */
@@ -76,6 +79,15 @@ export interface DockerStore {
   ) => Promise<boolean>;
   createNetwork: (distro: string, spec: NetworkCreateSpec) => Promise<boolean>;
   pruneSystem: (distro: string, all: boolean, volumes: boolean) => Promise<boolean>;
+  composeAction: (
+    distro: string,
+    project: string,
+    action: ComposeActionName,
+    legacy: boolean,
+    removeVolumes?: boolean,
+  ) => Promise<boolean>;
+  composeSave: (distro: string, project: string, content: string, legacy: boolean) => Promise<boolean>;
+  composeDelete: (distro: string, project: string) => Promise<boolean>;
   removeImage: (distro: string, id: string, force?: boolean) => Promise<boolean>;
   pruneImages: (distro: string) => Promise<boolean>;
   removeVolume: (distro: string, name: string) => Promise<boolean>;
@@ -96,6 +108,8 @@ function emptyResources() {
     networks: [] as DockerNetwork[],
   };
 }
+
+const NO_COMPOSE: ComposeTool = { available: false, legacy: false, version: null };
 
 export const useDockerStore = create<DockerStore>((set, get) => {
   /** Clear `pendingAction` only when the running action is still `owner`. */
@@ -138,6 +152,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
     engine: null,
     tab: "containers",
     ...emptyResources(),
+    compose: NO_COMPOSE,
     loading: false,
     error: null,
     errorOrigin: null,
@@ -159,6 +174,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
         distro,
         engine: null,
         ...emptyResources(),
+        compose: NO_COMPOSE,
         error: null,
         errorOrigin: null,
         snapshotErrors: [],
@@ -196,6 +212,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           set((state) => ({
             engine: snapshot.engine,
             ...emptyResources(),
+            compose: NO_COMPOSE,
             snapshotErrors: [],
             loading: false,
             // A silent success clears only stale refresh errors, never an
@@ -214,6 +231,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           images: snapshot.images,
           volumes: snapshot.volumes,
           networks: snapshot.networks,
+          compose: snapshot.compose ?? NO_COMPOSE,
           snapshotErrors,
           loading: false,
           ...(silent && state.errorOrigin === "refresh"
@@ -281,6 +299,23 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           message: output.trim() || i18n.t("docker:prune.nothing"),
         });
       }),
+
+    composeAction: (distro, project, action, legacy, removeVolumes = false) =>
+      perform(`compose:${action}:${project}`, distro, (target) =>
+        dockerService
+          .composeAction(target, project, action, legacy, removeVolumes)
+          .then(() => undefined),
+      ),
+
+    composeSave: (distro, project, content, legacy) =>
+      perform(`compose:save:${project}`, distro, (target) =>
+        dockerService.composeSave(target, project, content, legacy),
+      ),
+
+    composeDelete: (distro, project) =>
+      perform(`compose:delete:${project}`, distro, (target) =>
+        dockerService.composeDelete(target, project),
+      ),
 
     removeImage: (distro, id, force = false) =>
       perform(`image:remove:${id}`, distro, (target) => dockerService.removeImage(target, id, force)),

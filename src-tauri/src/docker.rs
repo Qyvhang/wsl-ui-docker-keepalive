@@ -268,6 +268,16 @@ pub enum LogsEvent {
     Error(DockerError),
 }
 
+/// Whether `docker compose` (v2 plugin) or `docker-compose` (v1) is present,
+/// detected once per snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ComposeTool {
+    pub available: bool,
+    pub legacy: bool,
+    pub version: Option<String>,
+}
+
 // ==================== Process plumbing ====================
 
 fn validate_distro(distro: &str) -> Result<(), DockerError> {
@@ -672,9 +682,6 @@ const MAX_ARGV_BYTES: usize = 24_000;
 const MAX_ENV_VALUE_LEN: usize = 8 * 1024;
 const MAX_PATH_LEN: usize = 4096;
 const MAX_TOKEN_LEN: usize = 1024;
-/// `docker run` may pull an image first (explicitly, or because it is not local
-/// yet), which can outlive the shared default command timeout.
-const CREATE_TIMEOUT_SECS: u64 = 600;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1973,6 +1980,8 @@ pub struct DockerSnapshot {
     pub images: Vec<DockerImage>,
     pub volumes: Vec<DockerVolume>,
     pub networks: Vec<DockerNetwork>,
+    /// Compose availability, detected inside the same snapshot script.
+    pub compose: ComposeTool,
     /// Lists that could not be read. The other sections still describe the
     /// engine as of this one invocation, so a single broken query degrades its
     /// own tab instead of blanking the whole page.
@@ -1994,6 +2003,32 @@ pub struct DockerSnapshot {
 /// `@@FORMAT:http` tells the parser which shape the sections carry; its
 /// absence means CLI inspect output.
 const SNAPSHOT_SCRIPT: &str = r#"
+compose=""
+probe=""
+if [ "$1" = "compose" ]; then
+  probe=1
+else
+  # Asking `docker compose version` costs a CLI start plus a plugin start on every
+  # refresh, which is the one cost the HTTP fast path was built to avoid. The
+  # plugin's well-known locations answer the same question for free, and v1 is a
+  # PATH lookup (a builtin, so no process). Only when neither can answer — a
+  # snap or custom plugin dir — is the real probe paid for.
+  for p in /usr/libexec/docker/cli-plugins/docker-compose \
+           /usr/lib/docker/cli-plugins/docker-compose \
+           /usr/local/lib/docker/cli-plugins/docker-compose \
+           /usr/local/libexec/docker/cli-plugins/docker-compose \
+           "$HOME/.docker/cli-plugins/docker-compose"; do
+    if [ -x "$p" ]; then compose="v2"; break; fi
+  done
+  if [ -z "$compose" ] && command -v docker-compose >/dev/null 2>&1; then compose="v1"; fi
+  if [ -z "$compose" ] && command -v docker >/dev/null 2>&1; then probe=1; fi
+fi
+if [ -n "$probe" ]; then
+  if c=$(docker compose version --short 2>/dev/null); then compose="v2	$c"
+  elif c=$(docker-compose --version 2>/dev/null); then compose="v1	$c"; fi
+fi
+printf '@@COMPOSE:ok\n%s\n' "$compose"
+
 fast=""
 if [ -z "$DOCKER_HOST" ] && [ -z "$DOCKER_CONTEXT" ] && [ -z "$DOCKER_CONFIG" ] && command -v curl >/dev/null 2>&1; then
   if [ -f "$HOME/.docker/config.json" ] && grep -q '"currentContext"' "$HOME/.docker/config.json" 2>/dev/null; then
@@ -2433,6 +2468,7 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
         },
     };
 
+    let compose = parse_compose_section(&sections);
     if !engine.available {
         return Ok(DockerSnapshot {
             engine,
@@ -2440,6 +2476,7 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
             images: Vec::new(),
             volumes: Vec::new(),
             networks: Vec::new(),
+            compose,
             errors: Vec::new(),
         });
     }
@@ -2460,17 +2497,88 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
         images,
         volumes,
         networks,
+        compose,
         errors,
     })
+}
+
+/// `@@COMPOSE` carries `v2<TAB>2.29.1` or `v1<TAB>docker-compose version ...`;
+/// an empty body means neither `docker compose` nor `docker-compose` answered.
+fn parse_compose_section(sections: &[(String, String, String)]) -> ComposeTool {
+    let Some((_, status, body)) = snapshot_section(sections, "COMPOSE") else {
+        return ComposeTool::default();
+    };
+    if status != "ok" {
+        return ComposeTool::default();
+    }
+    let body = body.trim();
+    if body.is_empty() {
+        return ComposeTool::default();
+    }
+    let (flavor, version) = body.split_once(['\t', ' ']).unwrap_or((body, ""));
+    let version = version.trim();
+    ComposeTool {
+        available: true,
+        legacy: flavor == "v1",
+        version: (!version.is_empty()).then(|| version.to_string()),
+    }
+}
+
+/// Compose versions change only when the user installs something, so the probe
+/// result is reused for a while instead of being asked again each refresh.
+static COMPOSE_VERSIONS: LazyLock<Mutex<HashMap<String, (std::time::Instant, Option<String>)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+const COMPOSE_PROBE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn compose_probe_due(distro: &str) -> bool {
+    let now = std::time::Instant::now();
+    COMPOSE_VERSIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(distro)
+        .map_or(true, |(at, _)| now.duration_since(*at) >= COMPOSE_PROBE_TTL)
+}
+
+/// Fill in the version that the cheap path-based detection cannot know, from the
+/// last probe. A distro whose compose install changed within the TTL keeps the
+/// old version string; the compose commands themselves never depend on it.
+fn apply_cached_compose_version(distro: &str, snapshot: &mut DockerSnapshot) {
+    if !snapshot.compose.available || snapshot.compose.version.is_some() {
+        return;
+    }
+    let cached = COMPOSE_VERSIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(distro)
+        .cloned();
+    if let Some((_, version)) = cached {
+        snapshot.compose.version = version;
+    }
+}
+
+fn remember_compose_version(distro: &str, snapshot: &DockerSnapshot) {
+    if !snapshot.compose.available {
+        return;
+    }
+    COMPOSE_VERSIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(
+            distro.to_string(),
+            (std::time::Instant::now(), snapshot.compose.version.clone()),
+        );
 }
 
 fn load_snapshot(distro: &str) -> Result<DockerSnapshot, DockerError> {
     validate_distro(distro)?;
     ensure_distro_running(distro)?;
+    // The script takes one argument: "compose" forces the real version probe,
+    // anything else lets it answer from installed plugin paths for free.
+    let probe = if compose_probe_due(distro) { "compose" } else { "" };
     let output = wsl_executor()
         // `--exec` keeps the script as one argv element; `wsl -- sh -c ...`
         // would run it through the distro's default shell first.
-        .exec_program(distro, None, "sh", &["-c", SNAPSHOT_SCRIPT])
+        .exec_program(distro, None, "sh", &["-c", SNAPSHOT_SCRIPT, "snapshot", probe])
         .map_err(|error| map_wsl_error(distro, error))?;
 
     if output.stdout.trim().is_empty() {
@@ -2493,11 +2601,18 @@ fn load_snapshot(distro: &str) -> Result<DockerSnapshot, DockerError> {
             images: Vec::new(),
             volumes: Vec::new(),
             networks: Vec::new(),
+            compose: ComposeTool::default(),
             errors: Vec::new(),
         });
     }
 
-    parse_snapshot(distro, &output.stdout)
+    let mut snapshot = parse_snapshot(distro, &output.stdout)?;
+    if probe == "compose" {
+        remember_compose_version(distro, &snapshot);
+    } else {
+        apply_cached_compose_version(distro, &mut snapshot);
+    }
+    Ok(snapshot)
 }
 
 // ==================== Long-lived streams ====================
@@ -3425,6 +3540,316 @@ pub fn docker_logs_stop(distro: String, session: u64) -> Result<(), DockerError>
     validate_distro(&distro)?;
     stop_stream(&stream_key("logs", &distro), session);
     Ok(())
+}
+
+// ==================== Compose stacks ====================
+
+const MAX_COMPOSE_FILE_BYTES: usize = 512 * 1024;
+/// A create can carry an image download, so it gets compose's room rather than
+/// the default command timeout.
+const CREATE_TIMEOUT_SECS: u64 = 600;
+/// One-shot compose actions (`up`, `pull`) can take a while on a slow network.
+const COMPOSE_TIMEOUT_SECS: u64 = 600;
+
+fn validate_compose_project(value: &str) -> Result<(), DockerError> {
+    let valid = !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && value.chars().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-')
+        });
+    if !valid {
+        return Err(invalid("compose project", value));
+    }
+    Ok(())
+}
+
+/// The distro user's home directory. A fixed `sh -c` read: the path is needed
+/// to place compose files under it, and nothing user-supplied is interpolated
+/// into the script.
+fn distro_home(distro: &str) -> Result<String, DockerError> {
+    let output = wsl_executor()
+        .exec_program(distro, None, "sh", &["-c", "printf %s \"$HOME\""])
+        .map_err(|error| map_wsl_error(distro, error))?;
+    let home = output.stdout.trim().to_string();
+    if !output.success || !home.starts_with('/') || home.contains('\n') {
+        return Err(DockerError::new(
+            DockerErrorKind::CommandFailed,
+            format!("could not determine the home directory in '{}'", distro),
+        ));
+    }
+    Ok(home)
+}
+
+fn compose_directory(distro: &str, project: &str) -> Result<String, DockerError> {
+    validate_compose_project(project)?;
+    Ok(format!(
+        "{}/.wsl-ui/compose/{}",
+        distro_home(distro)?,
+        project
+    ))
+}
+
+fn compose_file_path(distro: &str, project: &str) -> Result<String, DockerError> {
+    Ok(format!(
+        "{}/docker-compose.yaml",
+        compose_directory(distro, project)?
+    ))
+}
+
+/// Program + argv for one compose invocation. v2 is the `docker compose`
+/// plugin; v1 is the standalone `docker-compose` binary. The only place the
+/// difference lives.
+fn compose_program_and_args(
+    legacy: bool,
+    project: &str,
+    file: &str,
+    rest: &[&str],
+) -> (String, Vec<String>) {
+    let mut args: Vec<String> = Vec::with_capacity(rest.len() + 6);
+    if !legacy {
+        args.push("compose".to_string());
+    }
+    args.push("-p".to_string());
+    args.push(project.to_string());
+    args.push("-f".to_string());
+    args.push(file.to_string());
+    args.extend(rest.iter().map(|arg| arg.to_string()));
+    (
+        if legacy {
+            "docker-compose".to_string()
+        } else {
+            "docker".to_string()
+        },
+        args,
+    )
+}
+
+fn run_compose(
+    distro: &str,
+    legacy: bool,
+    project: &str,
+    rest: &[&str],
+    timeout_secs: u64,
+) -> Result<CommandOutput, DockerError> {
+    let file = compose_file_path(distro, project)?;
+    let (program, args) = compose_program_and_args(legacy, project, &file, rest);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    wsl_executor()
+        .exec_program_with_stdin(distro, None, &program, &refs, &[], false, timeout_secs)
+        .map_err(|error| map_wsl_error(distro, error))
+}
+
+fn compose_read(distro: &str, project: &str) -> Result<Option<String>, DockerError> {
+    validate_distro(distro)?;
+    validate_compose_project(project)?;
+    ensure_distro_running(distro)?;
+    let path = compose_file_path(distro, project)?;
+    let output = wsl_executor()
+        .exec_program(distro, None, "cat", &["--", &path])
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if output.success {
+        return Ok(Some(output.stdout));
+    }
+    let combined = format!("{}{}", output.stderr, output.stdout).to_lowercase();
+    if combined.contains("no such file") || combined.contains("cannot open") {
+        return Ok(None);
+    }
+    Err(classify_failure(distro, &output.stderr, &output.stdout))
+}
+
+fn compose_save(
+    distro: &str,
+    project: &str,
+    content: &str,
+    legacy: bool,
+) -> Result<(), DockerError> {
+    validate_distro(distro)?;
+    validate_compose_project(project)?;
+    if content.len() > MAX_COMPOSE_FILE_BYTES {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            format!(
+                "compose file is larger than {} KiB",
+                MAX_COMPOSE_FILE_BYTES / 1024
+            ),
+        ));
+    }
+    ensure_distro_running(distro)?;
+    let dir = compose_directory(distro, project)?;
+    let path = format!("{}/docker-compose.yaml", dir);
+    let mkdir = wsl_executor()
+        .exec_program(distro, None, "mkdir", &["-p", "--", &dir])
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if !mkdir.success {
+        return Err(classify_failure(distro, &mkdir.stderr, &mkdir.stdout));
+    }
+    let write = wsl_executor()
+        .exec_program_with_stdin(
+            distro,
+            None,
+            "tee",
+            &["--", &path],
+            content.as_bytes(),
+            false,
+            60,
+        )
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if !write.success {
+        return Err(classify_failure(distro, &write.stderr, &write.stdout));
+    }
+    // The engine is the YAML authority: `config` reports syntax and semantic
+    // errors with line numbers, so there is no parser in the app.
+    let quiet = if legacy { "-q" } else { "--quiet" };
+    let validation = run_compose(distro, legacy, project, &["config", quiet], 60)?;
+    if !validation.success {
+        return Err(classify_failure(
+            distro,
+            &validation.stderr,
+            &validation.stdout,
+        ));
+    }
+    Ok(())
+}
+
+fn compose_delete(distro: &str, project: &str) -> Result<(), DockerError> {
+    validate_distro(distro)?;
+    validate_compose_project(project)?;
+    ensure_distro_running(distro)?;
+    let dir = compose_directory(distro, project)?;
+    let path = format!("{}/docker-compose.yaml", dir);
+    let remove = wsl_executor()
+        .exec_program(distro, None, "rm", &["-f", "--", &path])
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if !remove.success {
+        return Err(classify_failure(distro, &remove.stderr, &remove.stdout));
+    }
+    // Best effort: only removes the directory when it is already empty.
+    let _ = wsl_executor().exec_program(distro, None, "rmdir", &["--", &dir]);
+    Ok(())
+}
+
+fn compose_action(
+    distro: &str,
+    project: &str,
+    action: &str,
+    legacy: bool,
+    remove_volumes: bool,
+) -> Result<String, DockerError> {
+    validate_distro(distro)?;
+    validate_compose_project(project)?;
+    ensure_distro_running(distro)?;
+    let output = match action {
+        "up" => run_compose(
+            distro,
+            legacy,
+            project,
+            &["up", "--detach"],
+            COMPOSE_TIMEOUT_SECS,
+        )?,
+        "down" => {
+            let mut rest: Vec<&str> = vec!["down"];
+            if remove_volumes {
+                rest.push("-v");
+            }
+            run_compose(distro, legacy, project, &rest, 300)?
+        }
+        "restart" => run_compose(distro, legacy, project, &["restart"], 300)?,
+        "stop" => run_compose(distro, legacy, project, &["stop"], 120)?,
+        "pull" => run_compose(distro, legacy, project, &["pull"], COMPOSE_TIMEOUT_SECS)?,
+        other => {
+            return Err(DockerError::new(
+                DockerErrorKind::InvalidArgument,
+                format!("unknown compose action: {}", other),
+            ))
+        }
+    };
+    if !output.success {
+        return Err(classify_failure(distro, &output.stderr, &output.stdout));
+    }
+    // Compose writes the service summary to stdout and warnings to stderr;
+    // joining them without a separator glues the last row to the first warning.
+    let stdout = output.stdout.trim();
+    let stderr = output.stderr.trim();
+    let combined = match (stdout.is_empty(), stderr.is_empty()) {
+        (true, _) => stderr.to_string(),
+        (_, true) => stdout.to_string(),
+        _ => format!("{}\n{}", stdout, stderr),
+    };
+    Ok(combined)
+}
+
+#[tauri::command]
+pub async fn docker_compose_read(
+    distro: String,
+    project: String,
+) -> Result<Option<String>, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || compose_read(&distro, &project))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_compose_save(
+    distro: String,
+    project: String,
+    content: String,
+    legacy: bool,
+) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || compose_save(&distro, &project, &content, legacy))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_compose_delete(distro: String, project: String) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || compose_delete(&distro, &project))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_compose_action(
+    distro: String,
+    project: String,
+    action: String,
+    legacy: bool,
+    remove_volumes: Option<bool>,
+) -> Result<String, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || {
+        compose_action(&distro, &project, &action, legacy, remove_volumes.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_compose_logs_start(
+    distro: String,
+    project: String,
+    tail: Option<usize>,
+    legacy: bool,
+    session: u64,
+    on_event: tauri::ipc::Channel<LogsEvent>,
+) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    validate_compose_project(&project)?;
+    let tail = validate_log_tail(tail)?;
+    tokio::task::spawn_blocking(move || {
+        let file = compose_file_path(&distro, &project)?;
+        let rest: [&str; 4] = ["logs", "--follow", "--tail", tail.as_str()];
+        let (program, args) = compose_program_and_args(legacy, &project, &file, &rest);
+        run_log_stream(&distro, &program, &args, session, on_event)
+    })
+    .await
+    .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
 }
 
 // ==================== Tests ====================
@@ -4515,6 +4940,65 @@ mod tests {
     }
 
     #[test]
+    fn compose_section_and_program_args() {
+        let sections = vec![(
+            "COMPOSE".to_string(),
+            "ok".to_string(),
+            "v2\t2.29.1\n".to_string(),
+        )];
+        let tool = parse_compose_section(&sections);
+        assert!(tool.available);
+        assert!(!tool.legacy);
+        assert_eq!(tool.version.as_deref(), Some("2.29.1"));
+
+        let legacy = parse_compose_section(&[(
+            "COMPOSE".to_string(),
+            "ok".to_string(),
+            "v1\tdocker-compose version 1.29.2\n".to_string(),
+        )]);
+        assert!(legacy.available && legacy.legacy);
+
+        let absent = parse_compose_section(&[(
+            "COMPOSE".to_string(),
+            "ok".to_string(),
+            "\n".to_string(),
+        )]);
+        assert!(!absent.available);
+
+        let (program, args) = compose_program_and_args(
+            false,
+            "site",
+            "/home/u/.wsl-ui/compose/site/docker-compose.yaml",
+            &["up", "--detach"],
+        );
+        assert_eq!(program, "docker");
+        assert_eq!(
+            args,
+            vec![
+                "compose",
+                "-p",
+                "site",
+                "-f",
+                "/home/u/.wsl-ui/compose/site/docker-compose.yaml",
+                "up",
+                "--detach"
+            ]
+        );
+
+        let (program, args) = compose_program_and_args(true, "site", "/p.yaml", &["down"]);
+        assert_eq!(program, "docker-compose");
+        assert_eq!(args, vec!["-p", "site", "-f", "/p.yaml", "down"]);
+    }
+
+    #[test]
+    fn compose_project_name_validation() {
+        assert!(validate_compose_project("site").is_ok());
+        assert!(validate_compose_project("MySite").is_err());
+        assert!(validate_compose_project("../x").is_err());
+        assert!(validate_compose_project("-site").is_err());
+    }
+
+    #[test]
     fn pull_and_logs_events_serialize_with_tag_and_content() {
         let done = serde_json::to_value(PullEvent::Done).unwrap();
         assert_eq!(done["type"], "done");
@@ -4600,4 +5084,38 @@ mod tests {
         assert!(std::str::from_utf8(capped.as_bytes()).is_ok());
     }
 
+    #[test]
+    fn compose_section_reads_probe_and_path_only_shapes() {
+        // Probed shape: `v2<TAB>2.29.1` / `v1 docker-compose version 1.29.2`.
+        let probed = vec![(
+            "COMPOSE".to_string(),
+            "ok".to_string(),
+            "v2\t2.29.1\n".to_string(),
+        )];
+        let tool = parse_compose_section(&probed);
+        assert!(tool.available && !tool.legacy);
+        assert_eq!(tool.version.as_deref(), Some("2.29.1"));
+
+        // Cheap shape: the plugin was found on disk, so no version was asked for.
+        // The Stacks tab must still consider compose available.
+        let cheap = vec![(
+            "COMPOSE".to_string(),
+            "ok".to_string(),
+            "v2\n".to_string(),
+        )];
+        let tool = parse_compose_section(&cheap);
+        assert!(tool.available && !tool.legacy);
+        assert_eq!(tool.version, None);
+
+        // Nothing installed: an empty body is "unavailable", not "unknown v2".
+        let none = vec![(
+            "COMPOSE".to_string(),
+            "ok".to_string(),
+            "\n".to_string(),
+        )];
+        assert_eq!(parse_compose_section(&none), ComposeTool::default());
+
+        // A missing section (older snapshot, truncated output) is also unavailable.
+        assert_eq!(parse_compose_section(&[]), ComposeTool::default());
+    }
 }

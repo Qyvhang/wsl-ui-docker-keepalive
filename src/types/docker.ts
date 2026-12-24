@@ -81,6 +81,8 @@ export interface DockerSnapshot {
   images: DockerImage[];
   volumes: DockerVolume[];
   networks: DockerNetwork[];
+  /** Compose availability, detected inside the same snapshot invocation. */
+  compose?: ComposeTool;
   /**
    * Resource lists this snapshot could not read. The lists that did answer
    * still describe the same engine, so a partial snapshot keeps them.
@@ -212,3 +214,12 @@ export type LogsEvent =
   | { type: "done" }
   | { type: "error"; data: DockerError };
 
+export interface ComposeTool {
+  available: boolean;
+  legacy: boolean;
+  version: string | null;
+}
+
+// ==================== Compose ====================
+
+export type ComposeActionName = "up" | "down" | "restart" | "stop" | "pull";

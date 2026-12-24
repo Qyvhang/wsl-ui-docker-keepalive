@@ -4,6 +4,7 @@
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  ComposeActionName,
   ContainerActionName,
   ContainerCreateSpec,
   ContainerUpdateSpec,
@@ -196,6 +197,45 @@ export const dockerService = {
 
   pruneSystem: (distro: string, all: boolean, volumes: boolean) =>
     call<string>("docker_prune_system", { distro, all, volumes }),
+
+  // ==================== Compose ====================
+
+  composeRead: (distro: string, project: string) =>
+    call<string | null>("docker_compose_read", { distro, project }),
+
+  composeSave: (distro: string, project: string, content: string, legacy: boolean) =>
+    call<void>("docker_compose_save", { distro, project, content, legacy }),
+
+  composeDelete: (distro: string, project: string) =>
+    call<void>("docker_compose_delete", { distro, project }),
+
+  composeAction: (
+    distro: string,
+    project: string,
+    action: ComposeActionName,
+    legacy: boolean,
+    removeVolumes = false,
+  ) => call<string>("docker_compose_action", { distro, project, action, legacy, removeVolumes }),
+
+  startComposeLogs: async (
+    distro: string,
+    project: string,
+    tail: number,
+    legacy: boolean,
+    session: number,
+    onEvent: (event: LogsEvent) => void,
+  ) => {
+    const channel = new Channel<LogsEvent>();
+    channel.onmessage = onEvent;
+    await call<void>("docker_compose_logs_start", {
+      distro,
+      project,
+      tail,
+      legacy,
+      session,
+      onEvent: channel,
+    });
+  },
 
   removeImage: (distro: string, id: string, force = false) =>
     call<void>("docker_remove_image", { distro, id, force }),
