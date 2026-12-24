@@ -385,9 +385,20 @@ Incidental: the test i18n mock did not register the `docker` namespace, so compo
 
 ## 17. Review of PR #7 (2026-12-24)
 
-The PR review carried eleven findings; nine of them are the round-2 list above and are already fixed on the branch but not yet pushed, and the tenth is the `--` question answered in §16. Two were new:
+The PR review carried eleven findings. Nine of them were the round-2 list above, fixed in `35ee402`; the tenth is the `--` question answered in §16; the eleventh was new and is fixed in `01d58fe`. All of it is pushed to `feat/docker-create-ui`, which is the head of PR #7 — the earlier wording here ("fixed on the branch but not yet pushed") described a moment that has passed, and a reviewer reading that sentence against the pushed head concluded the fix was missing. A design note that describes a state the branch does not have is a defect in the note, so this document states the pushed hashes instead of intent.
+
+Two items came out of that review that §16 had not named:
 
 - **Removing a port row left its error behind.** `rowErrors` is keyed by row index while rows are removed by index, so deleting the bad row kept `Object.values(rowErrors).some(Boolean)` true and disabled Create with nothing on screen to explain it; deleting an earlier row moved the messages onto the wrong fields. `removeIndexedRowError(errors, index)` now drops the removed row's keys and shifts the ones below it, and the row's delete button carries a test id so the behaviour is covered by unit tests.
 - **A save that Docker accepts but dockerd rejects can leave the engine dead with no way back.** `engine_config_save` validates JSON syntax, not engine semantics, and **Apply** restarts dockerd — so a setting like an unknown key or a bad `data-root` can fail the restart, and the next snapshot reports the engine unavailable. That is precisely when the `daemon.json` editor is needed, and it used to be mounted only under `engine.available`. The unavailable state now renders the engine panel (and the stack list) beneath the failure card, which is the same change as §16 #6 with a sharper reason: hiding the repair tool behind a working engine is backwards.
 
 After this pair: 55 Rust harness tests, 856 vitest tests across 52 files, `tsc --noEmit` clean.
+
+
+## 18. CI AI review of `01d58fe` (2026-12-24)
+
+The workflow's own review pass raised five things. Two repeated findings that the reviewed commit already contained — the port-row error fix and the stream readers' `send` handling — which is what a truncated diff plus a document that says "not yet pushed" produces; §17 now cites hashes instead. The other three:
+
+- **Disk-usage units across shapes** — `DiskUsageEntry` holds `u64` bytes, while `docker system df --format json` emits human strings (`"1.2GB"`, `"500MB (42%)"`), the HTTP payload emits byte counts, and the table fallback emits strings again. The lenient reader (`parse_docker_size_lenient` → `parse_size_with_percent` → `parse_docker_size`, decimal *and* binary units) already handled all three; what was missing was a test that says so. `system_df_sizes_agree_across_json_string_json_number_and_table` asserts one input produces one magnitude on every path, and `system_df_reads_zero_and_binary_units` pins `0B` and `2GiB`.
+- **Two plumbing paths for one command** — `run_docker_command` used `exec_program_with_stdin` when a timeout was given and `exec_program` otherwise. Both reach the same `collect_output` inside the executor, so draining and classification were already identical; the divergence was still worth removing, because the timeout-free branch left the child's stdin attached to the app console instead of a closed pipe. Every call now goes through `exec_program_with_stdin`, with `settings::get_timeout_config().default_secs` standing in for the shared default.
+- **Manual smoke run still owed** — create → console → delete, compose up/down, and a `daemon.json` apply with containers running remain unverified on a real machine; the harness, unit tests and the script shim cannot cover WSL process behaviour.

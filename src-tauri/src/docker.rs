@@ -394,19 +394,21 @@ fn run_docker_output(distro: &str, args: &[&str]) -> Result<CommandOutput, Docke
 /// `timeout_secs` is `None` for the shared default. Pulling an image as part of a
 /// create can legitimately outlive that default, and a timeout there reads like
 /// "the form was wrong" unless the call asks for more room.
+///
+/// Every call goes through `exec_program_with_stdin`, so both branches share one
+/// plumbing path: the same pipe draining, the same kill-on-deadline and the same
+/// output decoding inside the executor. Going through `exec_program` instead
+/// would also leave the child's stdin attached to whatever the app's console is,
+/// so a docker command that reads stdin would hang there rather than see EOF.
 fn run_docker_command(
     distro: &str,
     args: &[&str],
     timeout_secs: Option<u64>,
 ) -> Result<CommandOutput, DockerError> {
-    let output = match timeout_secs {
-        Some(secs) => wsl_executor()
-            .exec_program_with_stdin(distro, None, "docker", args, &[], false, secs)
-            .map_err(|error| map_wsl_error(distro, error))?,
-        None => wsl_executor()
-            .exec_program(distro, None, "docker", args)
-            .map_err(|error| map_wsl_error(distro, error))?,
-    };
+    let secs = timeout_secs.unwrap_or_else(|| crate::settings::get_timeout_config().default_secs);
+    let output = wsl_executor()
+        .exec_program_with_stdin(distro, None, "docker", args, &[], false, secs)
+        .map_err(|error| map_wsl_error(distro, error))?;
     if !output.success {
         return Err(classify_failure(distro, &output.stderr, &output.stdout));
     }
@@ -5319,6 +5321,44 @@ mod tests {
         assert_eq!(entries[2].kind, "volumes");
         assert_eq!(entries[0].size, 16_430_000);
         assert_eq!(entries[0].reclaimable, 11_630_000);
+    }
+
+    /// `docker system df --format json` carries human-readable sizes ("1.2GB",
+    /// "0B (0%)") while the HTTP `/system/df` payload carries byte counts, and the
+    /// table fallback carries the strings again. All three have to land on the
+    /// same unit, or the disk bar silently disagrees with its own fallback.
+    #[test]
+    fn system_df_sizes_agree_across_json_string_json_number_and_table() {
+        let strings = r#"[{"Type":"Images","TotalCount":5,"Active":2,"Size":"1.2GB","Reclaimable":"500MB (42%)"}]"#;
+        let numbers = r#"[{"Type":"Images","TotalCount":5,"Active":2,"Size":1200000000,"Reclaimable":500000000}]"#;
+        let table = "TYPE     TOTAL   ACTIVE  SIZE     RECLAIMABLE\nImages   5       2       1.2GB    500MB (42%)\n";
+
+        let from_strings = parse_system_df_json(strings).unwrap();
+        let from_numbers = parse_system_df_json(numbers).unwrap();
+        let from_table = parse_system_df_table(table).unwrap();
+
+        for entries in [&from_strings, &from_numbers, &from_table] {
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].size, 1_200_000_000, "same magnitude");
+            assert_eq!(entries[0].reclaimable, 500_000_000);
+        }
+        assert_eq!(from_strings, from_numbers);
+        assert_eq!(from_strings, from_table);
+    }
+
+    #[test]
+    fn system_df_reads_zero_and_binary_units() {
+        let json = r#"[
+          {"Type":"Containers","TotalCount":0,"Active":0,"Size":"0B","Reclaimable":"0B (0%)"},
+          {"Type":"Local Volumes","TotalCount":1,"Active":1,"Size":"2GiB","Reclaimable":"1KiB (50%)"}
+        ]"#;
+        let entries = parse_system_df_json(json).unwrap();
+        assert_eq!(entries[0].size, 0);
+        assert_eq!(entries[0].reclaimable, 0);
+        // Binary units are their own scale; reading `2GiB` as 2e9 would be a 7%
+        // error the table path would not reproduce.
+        assert_eq!(entries[1].size, 2 * 1024 * 1024 * 1024);
+        assert_eq!(entries[1].reclaimable, 1024);
     }
 
     #[test]
