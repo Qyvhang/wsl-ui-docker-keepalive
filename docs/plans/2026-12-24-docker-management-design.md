@@ -1,6 +1,6 @@
 # Docker Management Extension — Design Document
 
-Status: draft for review (2026-12-24)
+Status: reviewed 2026-12-24 — decisions D1–D4 resolved (see §12), corrections logged in §13. Ready for PR-1.
 Branch base: `feat/docker-ui` (PR #6). Nothing here lands before PR #6 is merged; each phase is its own branch + PR from `dev`.
 Related: `src-tauri/src/docker.rs`, `src/components/DockerPage.tsx`, `src/store/dockerStore.ts`, `docs/USER-GUIDE.md#docker-containers`, `docs/TROUBLESHOOTING.md` Issue #35, Help → Docker.
 
@@ -25,7 +25,7 @@ Take the Docker page from read-and-delete to a 1Panel / 宝塔-class management 
 1. **No shell for Docker operations.** Every call goes through `WslCommandExecutor::exec_program` (`wsl -d X --exec program args...`), so a user value can never be reinterpreted as a shell word. All new write commands keep this. `validate_ref` (rejects empty, whitespace, leading `-`, >256 chars) stays the base guard; a value that begins with `-` must never reach argv as a positional argument.
 2. **One operation = one `wsl.exe` spawn.** Reads are already batched into a single snapshot script; new writes are inherently one-shot so they cost nothing extra. Nothing in this design adds polling.
 3. **Streaming has an existing discipline.** `docker_stats_start` established the pattern: `tauri::ipc::Channel`, session ids issued by the frontend, `STATS_GENERATION` ownership per spawn, `StartGuard` so a cancelled start cannot outlive itself, epoch bump on window close. Any new stream (image pull, compose logs) generalises `StatsHub` rather than inventing a second mechanism.
-4. **Privileged file writes inside a distro already have a passwordless path.** `WslCommandExecutor::exec_as_root` (`wsl -d X -u root -- sh -c ...`) is what writes `/etc/wsl.conf` today. Any local Windows user who can run `wsl.exe` can already run `wsl -d X -u root`, so this grants no privilege the user does not already hold. See decision **D1** — it is the only open product question in this document.
+4. **Privileged file writes inside a distro already have a passwordless path.** `WslCommandExecutor::exec_as_root` (`wsl -d X -u root -- sh -c ...`) is what writes `/etc/wsl.conf` today. Any local Windows user who can run `wsl.exe` can already run `wsl -d X -u root`, so this grants no privilege the user does not already hold. See decision **D1** (§7.1, resolved: no password path).
 5. **Long `wsl.exe` calls are the real latency.** A warm spawn is tens of milliseconds; a cold one (distro just started) is seconds. Forms must not re-query on every keystroke; only on submit and on demand.
 6. **15 locales, English fallback.** Every user-visible string needs a `docker.json` key in all 15 files, and this design adds a parity test so that requirement stops being manual.
 
@@ -33,7 +33,7 @@ Take the Docker page from read-and-delete to a 1Panel / 宝塔-class management 
 
 | PR | Contents | Depends on |
 | --- | --- | --- |
-| **PR-1 — Create & control** | `docker run` form, `docker update`, `docker rename`, volume create, network create, image pull with progress, container console, `docker system df` chip + prune | PR #6 |
+| **PR-1 — Create & control** | `docker run` form, `docker update`, `docker rename`, container inspect + "duplicate as new", volume create, network create, image pull with progress, container console, streamed container logs, `docker system df` chip + prune | PR #6 |
 | **PR-2 — Compose** | Stacks tab, file editor + validation, up/down/restart/pull/logs, 8 offline templates, compose availability detection | PR-1 (reuses the stream helper) |
 | **PR-3 — Engine config** | `daemon.json` viewer/editor, registry mirrors and log rotation presets, restart-engine action, `docker login` via stdin, disk cleanup dialog with filters | PR-1 (needs the root + stdin executor method) |
 
@@ -51,7 +51,7 @@ pub struct ContainerCreateSpec {
     pub ports: Vec<PortSpec>,          // host_ip?, host_port?, container_port, protocol
     pub mounts: Vec<MountSpec>,        // source, target, read_only, kind: bind|volume|tmpfs
     pub env: Vec<EnvSpec>,             // key: ^[A-Za-z_][A-Za-z0-9_]*$, value: free text
-    pub env_files: Vec<String>,        // absolute in-distro paths, rejected in v1 UI
+    pub env_files: Vec<String>,        // parsed but unused in v1: the UI rejects it (see §11)
     pub networks: Vec<String>,         // network names/ids, validated
     pub network_aliases: Vec<String>,
     pub labels: Vec<EnvSpec>,          // reuse key/value shape
@@ -102,14 +102,16 @@ Hard rules inside the builder:
 
 | Command | argv | Notes |
 | --- | --- | --- |
-| `docker_container_update(distro, id, ContainerUpdateSpec)` | `docker update [--restart] [--memory] [--memory-swap] [--cpus] [--cpuset-cpus]` | Only the fields the user changed. Cannot change ports/env — the dialog says so and offers "Duplicate as new container" instead. |
+| `docker_container_update(distro, id, ContainerUpdateSpec)` | `docker update [--restart] [--memory] [--memory-swap] [--cpus] [--cpuset-cpus]` | Only the fields the user changed. Ports, env and mounts cannot be changed in place, so the dialog offers **Duplicate as new container** (see the inspect row). |
+| `docker_container_inspect(distro, id)` | `docker inspect --type container <id>`; HTTP fast path `/containers/<id>/json` | Feeds both the detail view and "Duplicate as new": maps inspect back into `ContainerCreateSpec` (image with its original tag, name suffixed `-copy`, restart, ports, mounts, networks, labels, limits, entrypoint/command). **Environment values are not prefilled by default** — inspect returns them verbatim, so the copy starts with keys only and an explicit "copy values too" switch, and neither the values nor the resulting command preview are logged. |
 | `docker_container_rename(distro, id, name)` | `docker rename <id> <name>` | name validated as above |
 | `docker_volume_create(distro, name, driver, opts)` | `docker volume create --name <n> [--driver <d>] [-o k=v]` | |
 | `docker_network_create(distro, NetworkCreateSpec)` | `docker network create [--driver] [--subnet] [--gateway] [--ip-range] [--internal] [--attachable] [--ipv6] [--label] <name>` | subnet/gateway validated as CIDR/IPv4 by the UI; Rust rejects `--`-leading values |
-| `docker_image_pull_start(distro, image, session, Channel<PullEvent>)` / `docker_image_pull_stop(distro, session)` | `docker pull --progress plain <image>` | progress parsed line-per-layer; same lifecycle code as stats |
+| `docker_image_pull_start(distro, ref, session, Channel<PullEvent>)` / `docker_image_pull_stop(distro, session)` | **preferred:** `curl -N --unix-socket /var/run/docker.sock http://localhost/images/create?fromImage=..&tag=..` (same guards as the snapshot fast path) → one JSON object per line with `status`/`id`/`progress`/`progressDetail`. **fallback:** `docker pull [-a] [--platform p] <ref>` and parse the plain lines. | `docker pull` has **no `--progress` and no `--format`** flag (the CLI reference lists only `-a`, `--platform`, `-q`), so a machine-readable pull is only possible through the API. In the CLI fallback the progress lines are not guaranteed to be on stdout — both pipes are drained into one parser and the reader must never assume stdout carries data. The lifecycle is the stats protocol unchanged: session id, generation, `StartGuard`, kill-then-wait, and silence with empty stderr is a completed pull, not a failure. |
 | `docker_exec_console(distro, id, shell)` | terminal executor: `docker exec -it <id> <shell>` | `shell` from an allowlist (`sh`, `bash`, `zsh`, `fish`); reuses `open_terminal_with_command` so it honours the user's configured terminal |
-| `docker_system_df(distro)` | HTTP `/system/df` when the fast path applies, else parse `docker system df` table | `docker system df` has **no** `--format`, so the CLI fallback parses the table; the result is on-demand only (a "Disk usage" strip), never polled |
-| `docker_prune_system(distro, scopes)` | `docker system prune [-a] [--volumes] -f` | confirm dialog listing what `-a`/`--volumes` will destroy |
+| `docker_container_logs_start/stop(distro, id, session, Channel<LogEvent>)` | `docker logs -f --tail <n> <id>` (or `/containers/<id>/logs?follow=1&tail=n&stderr=1` on the fast path) | Replaces the current one-shot tail when the dialog is open. Bounded by a ring buffer — both a line cap and a byte cap (reuse `MAX_LOG_BYTES` semantics) — and the stream stops when the dialog closes or the distro changes. |
+| `docker_system_df(distro)` | `docker system df --format json`, falling back to parsing the plain table; optionally `/system/df` on the fast path | `--format json` is documented in the current CLI reference but is absent on older clients, so the table parser stays. The HTTP payload and the CLI JSON are **different shapes** (`/system/df` returns `Images`/`Containers`/`Volumes`/`BuildCache`/`Layerspace`, the CLI prints per-type summary rows), so they get two parsers and one frontend type. On demand only — a "Disk usage" strip, never polled. |
+| `docker_prune_system(distro, scopes)` | `docker system prune [-a] [--volumes] -f` | Confirmation must **reuse the existing prune flow** (`docker_prune_images` / `docker_prune_volumes` in `docker.rs:1593`/`1610`, their store wrappers and their i18n) rather than growing a second confirm path, and the "here is what will be removed" list comes from `docker system df -v --format json` (images without a container, unused networks, dangling/unused volumes), not from a guess. |
 
 ### 5.3 Frontend shape
 
@@ -136,7 +138,9 @@ It is a preview, not a shell string the app executes, and it is deliberately not
 
 ### 6.2 Where the file lives
 
-`$HOME/.wsl-ui/compose/<project>/docker-compose.yaml`, project name validated `^[a-z0-9][a-z0-9._-]{0,63}$`. The app constructs the path; the UI never sends an absolute path in v1, which removes "write anywhere in the distro" from the threat model. A "use an existing compose file" flow (path picker, read-only mode first) is a follow-up, not part of PR-2.
+`$HOME/.wsl-ui/compose/<project>/docker-compose.yaml`, project name validated `^[a-z0-9][a-z0-9._-]{0,63}$`. The app constructs the path; the UI never sends an absolute path for a *write* in v1, which removes "write anywhere in the distro" from the threat model.
+
+To keep "I already have a compose file somewhere else" from being a dead end, PR-2 includes **Import existing file**: the user names a path, the app reads it (`cat -- <path>`, size-capped), validates it parses as a compose file (`config --quiet` after it lands in the app directory), and copies it into the app-owned project directory. The original is never modified and never referenced again — from then on the app copy is the working file, and the dialog says exactly that so nobody expects edits to travel back. Editing a file in place at an arbitrary path is deferred to v2 with a real path picker and an allowlist.
 
 ### 6.3 File I/O
 
@@ -175,7 +179,7 @@ Eight static, offline templates shipped as JSON in the repo: postgres, redis, my
 
 ## 7. PR-3 engine configuration
 
-### 7.1 D1 — how privileged writes happen (the one decision to confirm)
+### 7.1 D1 — how privileged writes happen (resolved: `-u root`, no password)
 
 The brief asked for a password prompt like Quick Actions uses (`actions.rs`: `echo 'pw' | sudo -S bash -c '...'`). Two problems with reusing that here:
 
@@ -185,9 +189,9 @@ The brief asked for a password prompt like Quick Actions uses (`actions.rs`: `ec
 Proposed design, which keeps the user's intent (the app can do privileged writes) without the secret handling:
 
 - Primary path: `exec_program_with_stdin(..., as_root: true)` — `wsl -d X -u root --exec tee -- /etc/docker/daemon.json`. No password, no shell, nothing stored.
-- Fallback path (opt-in, later): if `-u root` fails with a recognised error (a hardened distro where root is disabled, or a policy-managed WSL), offer "run this yourself" with the command shown and an *Open terminal in <distro>* button, exactly like the not-installed guidance. This is the honest answer for the rare case; a password prompt would still be a `sudo -S` string and would need a real threat-model pass before it exists.
+- Fallback path: if `-u root` fails (a hardened distro where root is disabled, or a policy-managed WSL), the panel shows the exact command with a copy button and *Open terminal in <distro>* — the same shape as the not-installed guidance — and stops there.
 
-If you want the password dialog regardless, it goes in as its own PR with: `sudo -S` fed **through stdin** (never argv), `[sudo] password` lines already filtered out of results (that filter exists in `actions.rs`), a "clear form on close" requirement, and updated Help → Docker text, which today says the app never handles a password.
+**Resolved 2026-12-24:** no password prompt is added to the Docker module. The Quick Actions form (`echo 'pw' | sudo -S bash -c '...'`) puts the secret on a process command line where anything in the distro can read it, and it is a shell string, which the Docker module deliberately never uses; `-u root` reaches the same privilege without either problem. If a distro blocks `-u root`, the answer is a command the user runs, not a password the app holds.
 
 ### 7.2 daemon.json editing
 
@@ -195,6 +199,7 @@ If you want the password dialog regardless, it goes in as its own PR with: `sudo
 - The editor is a JSON textarea with a **known-key suggestion list** rather than a fixed form, because a form cannot cover what dockerd accepts and users of these panels want the raw file. Keys we surface as cards with plain-language hints: `registry-mirrors`, `insecure-registries`, `log-driver`, `log-opts` (`max-size`, `max-file`), `live-restore`, `bip`, `default-address-pools`, `data-root`.
 - Save: `serde_json::from_str` must parse; unknown keys are allowed with a warning; then `tee` as root; the file is validated *before* writing by round-tripping through a temp path (`tee /etc/docker/daemon.json.wsl-ui-tmp`) then `mv` — a failed `mv` leaves the original intact.
 - **Apply requires restarting dockerd, which stops every container in that distribution.** So: Save and Apply are two separate buttons. Apply shows the running containers that will stop (from the snapshot), requires typing the distro name, and runs `systemctl restart docker` as root with `service docker restart` fallback. No auto-restart after save.
+- Both of those fail on the very common WSL setup where dockerd was started by hand (`sudo dockerd &`) and no unit exists. That must not read as a generic command failure: `classify_failure` grows an `engineNotServiceManaged` case (systemd absent / "Unit docker.service not found" / no `service` script) with a hint saying this distribution's Docker may not be service-managed, plus the commands that do apply there (`docker` daemon restart from the shell that started it, or enable systemd through `/etc/wsl.conf`). The app can already write `/etc/wsl.conf` through `exec_as_root`, so "enable systemd for this distro" is a plausible later action — but it needs `wsl --terminate` to take effect, so it stays out of scope here and is only named in the hint.
 - `data-root` edits get an extra warning block (moving an existing image store is not a rename; the panel states that changing it makes existing images/volumes invisible until reverted or migrated).
 
 ### 7.3 Registry login
@@ -205,6 +210,8 @@ If you want the password dialog regardless, it goes in as its own PR with: `sudo
 
 - **Timeouts:** create/update/rename/network/volume use the default; `pull`, `compose up`, `prune -a` use a long budget (`exec_with_timeout`), and a stream is killed on idle rather than by a fixed cap.
 - **Cancel and teardown:** every new stream reuses the session/generation/`StartGuard` protocol, and `stop_all_streams()` (currently `stop_all_stats_streams`) is what the window-close handler calls.
+- **Streams never hold the page lock.** `pendingAction` is a single slot and it disables the page's buttons — correct for a one-shot write (`create`, `update`, `rename`, `prune`), wrong for a background operation. A pull, a compose `up`, a stats stream and an open log tail each carry their own session state, so pulling a 2 GB image cannot gray out the container cards. The one exception is a write whose result the UI is waiting on (the create dialog's own submit button), which is scoped to that dialog.
+- **Never assume which pipe carries data.** Docker's CLI has moved output between stdout and stderr across versions (`pull` progress, `login` prompts) and a reader that watches only stdout reproduces exactly the "stream died with no output" bug just fixed in stats. Every new stream drains both pipes into one parser and one stderr collector.
 - **Distro lifecycle safety:** no new command may start a stopped distro implicitly; all of them call `ensure_distro_running` first, like the snapshot does.
 - **Error surface:** all builders return the existing `DockerError{kind,message}` so the classified panels and i18n `errorKind.*` labels keep working; new kinds only if a message truly needs new guidance (probably `composeMissing`, `engineRestartRequired`).
 - **Read-only mode:** if the engine answers but the user lacks socket write permission, the write commands fail with `permissionDenied` — the existing panel then offers the `usermod` commands, so no new UI is required.
@@ -212,7 +219,17 @@ If you want the password dialog regardless, it goes in as its own PR with: `sudo
 ## 9. i18n
 
 - New keys go under existing `docker.json` namespaces (`action.*`, `create.*`, `compose.*`, `engineConfig.*`, `hint.*`, `errorKind.*`), added to **all 15 locales** in the same PR.
-- New test `src/i18n/i18nParity.test.ts`: for every namespace and locale, the flattened key set must equal `en`'s (with `{{var}}` placeholder names compared too). This replaces "remember to update 15 files" with a failing test, and it also protects PR #6's existing files.
+- New test `src/i18n/i18nParity.test.ts`: for the namespaces it covers, the flattened key set of every locale must equal `en`'s, and `{{placeholder}}` names must match too. It starts **scoped to `docker.json`** (currently the only Docker-adjacent namespace that is actually in sync) and gains namespaces as they are cleaned up — asserting on all 11 today would fail the build on pre-existing drift and get the test deleted rather than fixed.
+- Measured drift against `en` (2026-12-24), to be cleared in its own PR before the test is widened:
+
+  | Namespace | Locales affected | Keys |
+  | --- | --- | --- |
+  | `actions.json` | 14 | missing `manage.sparseEnable`, `manage.sparseDisable` |
+  | `dialogs.json` | 14 | missing `diskMount.mountPointAutomaticHint` |
+  | `install.json` | 14 | missing `catalogLoadFailed`, `catalogRetryHint`, `customUrl.invalid`, `progress.installingWsl`, `progress.nativeInstallDetails`; plus an extra `progress.installingStore` the other locales do not have |
+  | `settings.json` | 14 | missing `wslDistro.requiresRunning`, `wslDistro.startAndLoad`, `wslDistro.starting` |
+
+  Eleven keys missing and one extra in total, always in the same 14 locales — the signature of a key added to `en` only. The extra `progress.installingStore` matters more than the missing ones: a locale carrying a string no code asks for is dead text, so the drift PR removes it rather than only adding.
 - Shell command blocks (`dockerSetup.ts`, compose templates) stay untranslated: they are commands, not prose, matching how Help → Docker already renders them.
 
 ## 10. Testing plan
@@ -233,11 +250,23 @@ If you want the password dialog regardless, it goes in as its own PR with: `sudo
 | Too many env/port values hitting `ARG_MAX` | hard bounds in the builder + a specific `InvalidArgument` message |
 | A long pull looks like a hang | progress stream with per-layer lines and an elapsed timer; cancellable |
 | Registry secret leakage | stdin only, never argv, never stored, never echoed in errors |
+| `-e KEY=value` is visible in `ps` to anything in the distro, so a token typed into the env field is not private | the env section says so in one line and points at the alternatives (`--env-file`, a mounted secret file, Compose `env_file`), which is why `env_files` stays in the spec type even while v1 rejects it — the fix is a checkbox away, not a redesign |
 | Scope creep into a Docker Desktop clone | phases are capped by this document; anything not listed is explicitly a non-goal |
 
-## 12. Open questions
+## 12. Decisions
 
-1. **D1** — privileged writes via `-u root`, or keep the password prompt? (recommendation in §7.1)
-2. Compose: is `$HOME/.wsl-ui/compose/` acceptable as the only v1 location, or must users pick their own path immediately?
-3. Templates: 8 static ones, or a larger curated set (more i18n and review surface for the YAML text)?
-4. Do you want container *logs* to gain follow/streaming (it currently tails on open) in PR-1, or leave it as-is?
+Resolved 2026-12-24:
+
+1. **D1 — privileged writes:** `exec_program_with_stdin(..., as_root: true)` through `wsl -d X -u root`. No password prompt anywhere in the Docker module; a distro that blocks `-u root` gets the command plus *Open terminal in <distro>* instead (§7.1).
+2. **D2 — compose location:** app-owned `$HOME/.wsl-ui/compose/<project>/` only, **plus** an Import-existing-file entry that copies a user-named file in and edits the copy (§6.2). Editing at an arbitrary path stays in v2.
+3. **D3 — templates:** the 8 static ones. Their YAML body is not translated, matching how command blocks are handled (§9).
+4. **D4 — container logs:** streamed in PR-1, not left as a one-shot tail. Rationale: Compose logs in PR-2 are streamed, and two behaviours in one product is worse than either. Bounded by a ring buffer with both a line cap and a byte cap, stopped when the dialog closes or the distro changes.
+
+Still open, to settle during implementation:
+
+- Whether `--env-file` support lands in PR-1 (the field and the warning exist; the picker would need a way to reference a file inside the distro).
+- Whether Stacks is a fifth tab or a grouping inside Containers — depends on how much the Compose view needs on screen (services, status, log tail, file editor). Prototype as a fifth tab, collapse if the header runs out of room at 960px.
+
+## 13. Review log
+
+- 2026-12-24 review pass corrected four things in this document: `docker system df` **does** support `--format json` (verified against the current Docker CLI reference), so the table parse is a fallback rather than the only path, and the API payload is called out as a different shape; `docker pull` has **no** `--progress`/`--format` flag (verified), so progress comes from the API stream with a text-parsing fallback that drains **both** pipes; the parity test is scoped to `docker.json` because measured drift exists in `actions`/`dialogs`/`install`/`settings` (eleven keys across 14 locales, one stale key); and "Duplicate as new container" now has a real command (`docker_container_inspect`) instead of a passing mention. Added from the same pass: streams must not hold `pendingAction`, prune must reuse the existing confirmation flow with `system df -v` as its data source, non-systemd dockerd needs its own error class, and the `ps`-visibility of `-e` values gets a UI warning.
