@@ -547,6 +547,596 @@ pub fn container_logs(
     })
 }
 
+// ==================== Container creation ====================
+
+// Bounds that keep one `docker run` far below the distro's `execve` argv limit
+// and stop a form from becoming an unbounded paste target.
+const MAX_PORTS: usize = 64;
+const MAX_MOUNTS: usize = 64;
+const MAX_ENV: usize = 128;
+const MAX_LABELS: usize = 64;
+const MAX_NETWORKS: usize = 16;
+const MAX_ALIASES: usize = 16;
+const MAX_COMMAND_WORDS: usize = 64;
+const MAX_ARGV: usize = 800;
+const MAX_ENV_VALUE_LEN: usize = 8 * 1024;
+const MAX_PATH_LEN: usize = 4096;
+const MAX_TOKEN_LEN: usize = 1024;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PortSpec {
+    pub container_port: u16,
+    #[serde(default)]
+    pub host_port: Option<u16>,
+    #[serde(default)]
+    pub host_ip: Option<String>,
+    #[serde(default)]
+    pub protocol: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MountKind {
+    Bind,
+    Volume,
+    Tmpfs,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MountSpec {
+    /// Bind host path or named volume. A tmpfs mount has none.
+    #[serde(default)]
+    pub source: Option<String>,
+    pub target: String,
+    #[serde(default)]
+    pub read_only: bool,
+    pub kind: MountKind,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvSpec {
+    pub key: String,
+    #[serde(default)]
+    pub value: String,
+}
+
+/// Everything the create form collects. Field names map one-to-one onto the
+/// `docker run` options in `build_create_args`; nothing here reaches a shell.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContainerCreateSpec {
+    pub image: String,
+    pub name: String,
+    #[serde(default)]
+    pub restart: Option<String>,
+    #[serde(default)]
+    pub ports: Vec<PortSpec>,
+    #[serde(default)]
+    pub mounts: Vec<MountSpec>,
+    #[serde(default)]
+    pub env: Vec<EnvSpec>,
+    #[serde(default)]
+    pub labels: Vec<EnvSpec>,
+    #[serde(default)]
+    pub networks: Vec<String>,
+    #[serde(default)]
+    pub network_aliases: Vec<String>,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub entrypoint: Option<String>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default)]
+    pub memory: Option<String>,
+    #[serde(default)]
+    pub memory_reservation: Option<String>,
+    #[serde(default)]
+    pub cpus: Option<String>,
+    #[serde(default)]
+    pub cpuset: Option<String>,
+    #[serde(default)]
+    pub privileged: bool,
+    #[serde(default)]
+    pub publish_all: bool,
+    /// `--pull always`: refuse a stale local copy of the tag.
+    #[serde(default)]
+    pub pull_always: bool,
+}
+
+fn invalid(what: &str, value: &str) -> DockerError {
+    DockerError::new(
+        DockerErrorKind::InvalidArgument,
+        format!("invalid {}: '{}'", what, value),
+    )
+}
+
+fn too_many(what: &str, limit: usize) -> DockerError {
+    DockerError::new(
+        DockerErrorKind::InvalidArgument,
+        format!("too many {}: the limit is {}", what, limit),
+    )
+}
+
+/// Docker's own name rule: alphanumerics plus `_`, `.` and `-`, starting with an
+/// alphanumeric.
+fn validate_container_name(value: &str) -> Result<(), DockerError> {
+    let valid = !value.is_empty()
+        && value.len() <= 128
+        && value
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    if !valid {
+        return Err(invalid("container name", value));
+    }
+    Ok(())
+}
+
+/// A single-token option value. The leading `-` is refused even though nothing
+/// here goes through a shell: `wsl --exec docker -w -x /app` would hand `-x` to
+/// the CLI as the working directory's flag instead of its value.
+fn validate_option_value(value: &str, what: &str, max_len: usize) -> Result<(), DockerError> {
+    let valid = !value.is_empty()
+        && value.len() <= max_len
+        && !value.starts_with('-')
+        && !value.chars().any(|c| (c as u32) < 0x20 || (c as u32) == 0x7f);
+    if !valid {
+        return Err(invalid(what, value));
+    }
+    Ok(())
+}
+
+/// Absolute path inside the distribution. `..` is refused so a bind source
+/// cannot be quietly rewritten by the kernel's path resolution after we have
+/// shown the preview.
+fn validate_abs_path(value: &str, what: &str) -> Result<(), DockerError> {
+    validate_option_value(value, what, MAX_PATH_LEN)?;
+    if !value.starts_with('/') || value.split('/').any(|segment| segment == "..") {
+        return Err(invalid(what, value));
+    }
+    Ok(())
+}
+
+fn validate_env_key(value: &str) -> Result<(), DockerError> {
+    let mut chars = value.chars();
+    let valid = value.len() <= 256
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        return Err(invalid("environment variable name", value));
+    }
+    Ok(())
+}
+
+/// Values are free text (that is the point of an env var), so only the shapes
+/// that would break the argv contract are refused.
+fn validate_env_value(value: &str) -> Result<(), DockerError> {
+    let valid = value.len() <= MAX_ENV_VALUE_LEN
+        && !value
+            .chars()
+            .any(|c| (c as u32) < 0x20 && c != '\t' || (c as u32) == 0x7f);
+    if !valid {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            "environment value must be plain text of at most 8192 characters".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Label keys are freer than env keys (dots and dashes are conventional) but
+/// still cannot contain the separator or look like an option.
+fn validate_label_key(value: &str) -> Result<(), DockerError> {
+    let valid = !value.is_empty()
+        && value.len() <= 256
+        && !value.starts_with('-')
+        && !value.contains('=')
+        && !value.chars().any(|c| (c as u32) < 0x20 || (c as u32) == 0x7f);
+    if !valid {
+        return Err(invalid("label name", value));
+    }
+    Ok(())
+}
+
+fn validate_restart(value: &str) -> Result<(), DockerError> {
+    let retry_ok = value.strip_prefix("on-failure:").map_or(false, |retries| {
+        retries
+            .parse::<u32>()
+            .map_or(false, |n| n > 0 && n <= 1000)
+    });
+    let valid = matches!(value, "no" | "always" | "unless-stopped") || value == "on-failure" || retry_ok;
+    if !valid {
+        return Err(invalid("restart policy", value));
+    }
+    Ok(())
+}
+
+/// `docker` sizes: plain bytes or a binary suffix (`512k`, `1g`, `1024m`).
+fn validate_size(value: &str, what: &str) -> Result<(), DockerError> {
+    let (number, unit) = match value.chars().last() {
+        Some(last) if !last.is_ascii_digit() => value.split_at(value.len() - last.len_utf8()),
+        _ => (value, ""),
+    };
+    let number_ok = !number.is_empty()
+        && number.len() <= 16
+        && number
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.')
+        && number
+            .parse::<f64>()
+            .ok()
+            .is_some_and(|amount| amount.is_finite() && amount > 0.0);
+    let unit_ok = unit.is_empty()
+        || matches!(unit, "b" | "B" | "k" | "K" | "m" | "M" | "g" | "G");
+    if !number_ok || !unit_ok {
+        return Err(invalid(what, value));
+    }
+    Ok(())
+}
+
+fn validate_cpus(value: &str) -> Result<(), DockerError> {
+    let valid = value.len() <= 16
+        && value
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.')
+        && value
+            .parse::<f64>()
+            .ok()
+            .is_some_and(|amount| amount.is_finite() && amount > 0.0);
+    if !valid {
+        return Err(invalid("CPU limit", value));
+    }
+    Ok(())
+}
+
+/// CPU list syntax: `0`, `0-3`, `0,2,4-7`.
+fn validate_cpuset(value: &str) -> Result<(), DockerError> {
+    let valid = !value.is_empty()
+        && value.len() <= 256
+        && !value.starts_with('-')
+        && value
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == ',' || c == '-');
+    if !valid {
+        return Err(invalid("CPU set", value));
+    }
+    Ok(())
+}
+
+/// Words after `--`: the CLI stops parsing its own options there, so a leading
+/// `-` is legitimate (e.g. `sh -c`). Control characters are still refused
+/// because they cannot be what the user meant to type into a form field.
+fn validate_command_word(value: &str) -> Result<(), DockerError> {
+    let valid = value.len() <= MAX_TOKEN_LEN
+        && !value.chars().any(|c| (c as u32) < 0x20 || (c as u32) == 0x7f);
+    if !valid {
+        return Err(invalid("command argument", value));
+    }
+    Ok(())
+}
+
+fn port_arg(port: &PortSpec) -> Result<String, DockerError> {
+    if port.container_port == 0 {
+        return Err(invalid("container port", "0"));
+    }
+    let protocol = match port.protocol.as_deref().map(str::trim) {
+        None | Some("") => "tcp",
+        Some("tcp") => "tcp",
+        Some("udp") => "udp",
+        Some("sctp") => "sctp",
+        Some(other) => return Err(invalid("protocol", other)),
+    };
+    let mut out = String::new();
+    if let Some(ip) = port.host_ip.as_deref().map(str::trim).filter(|ip| !ip.is_empty()) {
+        // An IP literal only: a hostname here would be a DNS lookup the CLI
+        // cannot do the way the user expects, and the grammar is easy to get
+        // wrong, so `IpAddr` decides.
+        if ip.parse::<std::net::IpAddr>().is_err() {
+            return Err(invalid("host IP", ip));
+        }
+        if port.host_port.is_none() {
+            return Err(DockerError::new(
+                DockerErrorKind::InvalidArgument,
+                format!("host IP '{}' needs a host port", ip),
+            ));
+        }
+        out.push_str(ip);
+        out.push(':');
+    }
+    if let Some(host) = port.host_port {
+        out.push_str(&host.to_string());
+        out.push(':');
+    }
+    out.push_str(&port.container_port.to_string());
+    out.push('/');
+    out.push_str(protocol);
+    Ok(out)
+}
+
+fn mount_arg(mount: &MountSpec) -> Result<String, DockerError> {
+    validate_abs_path(&mount.target, "mount target")?;
+    let mut parts: Vec<String> = Vec::with_capacity(4);
+    match mount.kind {
+        MountKind::Bind => {
+            let source = mount
+                .source
+                .as_deref()
+                .filter(|source| !source.trim().is_empty())
+                .ok_or_else(|| invalid("bind source", ""))?;
+            validate_abs_path(source.trim(), "bind source")?;
+            parts.push("type=bind".to_string());
+            parts.push(format!("source={}", source.trim()));
+        }
+        MountKind::Volume => {
+            let source = mount
+                .source
+                .as_deref()
+                .filter(|source| !source.trim().is_empty())
+                .ok_or_else(|| invalid("volume name", ""))?;
+            validate_ref(source.trim(), "volume name")
+                .map_err(|_| invalid("volume name", source))?;
+            parts.push("type=volume".to_string());
+            parts.push(format!("source={}", source.trim()));
+        }
+        MountKind::Tmpfs => {
+            if mount.source.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                return Err(DockerError::new(
+                    DockerErrorKind::InvalidArgument,
+                    "a tmpfs mount has no source".to_string(),
+                ));
+            }
+            parts.push("type=tmpfs".to_string());
+        }
+    }
+    parts.push(format!("target={}", mount.target.trim()));
+    if mount.read_only {
+        parts.push("readonly".to_string());
+    }
+    Ok(parts.join(","))
+}
+
+/// Build the `docker run` argv. Pure, so the injection rules and the exact
+/// argument order are covered by unit tests instead of by a live daemon.
+fn build_create_args(spec: &ContainerCreateSpec) -> Result<Vec<String>, DockerError> {
+    validate_image_ref(&spec.image)?;
+    validate_container_name(&spec.name)?;
+    if spec.ports.len() > MAX_PORTS {
+        return Err(too_many("port mappings", MAX_PORTS));
+    }
+    if spec.mounts.len() > MAX_MOUNTS {
+        return Err(too_many("mounts", MAX_MOUNTS));
+    }
+    if spec.env.len() > MAX_ENV {
+        return Err(too_many("environment variables", MAX_ENV));
+    }
+    if spec.labels.len() > MAX_LABELS {
+        return Err(too_many("labels", MAX_LABELS));
+    }
+    if spec.networks.len() > MAX_NETWORKS {
+        return Err(too_many("networks", MAX_NETWORKS));
+    }
+    if spec.network_aliases.len() > MAX_ALIASES {
+        return Err(too_many("network aliases", MAX_ALIASES));
+    }
+    if spec.command.len() > MAX_COMMAND_WORDS {
+        return Err(too_many("command arguments", MAX_COMMAND_WORDS));
+    }
+
+    let mut args: Vec<String> = vec![
+        "run".to_string(),
+        "--detach".to_string(),
+        "--name".to_string(),
+        spec.name.clone(),
+    ];
+
+    if let Some(restart) = spec.restart.as_deref().map(str::trim) {
+        if !restart.is_empty() {
+            validate_restart(restart)?;
+            args.push("--restart".to_string());
+            args.push(restart.to_string());
+        }
+    }
+    if spec.pull_always {
+        args.push("--pull".to_string());
+        args.push("always".to_string());
+    }
+    if spec.publish_all {
+        args.push("-P".to_string());
+    }
+
+    for (flag, label, value, kind) in [
+        ("-w", "working directory", &spec.working_dir, FieldKind::Path),
+        ("-u", "user", &spec.user, FieldKind::Token),
+        ("--hostname", "hostname", &spec.hostname, FieldKind::Token),
+        ("--entrypoint", "entrypoint", &spec.entrypoint, FieldKind::Token),
+        ("--memory", "memory limit", &spec.memory, FieldKind::Size),
+        (
+            "--memory-reservation",
+            "memory reservation",
+            &spec.memory_reservation,
+            FieldKind::Size,
+        ),
+        ("--cpus", "CPU limit", &spec.cpus, FieldKind::Cpus),
+        ("--cpuset-cpus", "CPU set", &spec.cpuset, FieldKind::Cpuset),
+    ] {
+        let Some(raw) = value else { continue };
+        let value = raw.trim();
+        if value.is_empty() {
+            continue;
+        }
+        match kind {
+            FieldKind::Path => validate_abs_path(value, label)?,
+            FieldKind::Size => validate_size(value, label)?,
+            FieldKind::Cpus => validate_cpus(value)?,
+            FieldKind::Cpuset => validate_cpuset(value)?,
+            FieldKind::Token => validate_option_value(value, label, MAX_TOKEN_LEN)?,
+        }
+        args.push(flag.to_string());
+        args.push(value.to_string());
+    }
+
+    for port in &spec.ports {
+        args.push("-p".to_string());
+        args.push(port_arg(port)?);
+    }
+    for mount in &spec.mounts {
+        args.push("--mount".to_string());
+        args.push(mount_arg(mount)?);
+    }
+    for entry in &spec.env {
+        validate_env_key(&entry.key)?;
+        validate_env_value(&entry.value)?;
+        args.push("-e".to_string());
+        args.push(format!("{}={}", entry.key, entry.value));
+    }
+    for label in &spec.labels {
+        validate_label_key(&label.key)?;
+        validate_env_value(&label.value)?;
+        args.push("-l".to_string());
+        args.push(format!("{}={}", label.key, label.value));
+    }
+    for network in &spec.networks {
+        let network = network.trim();
+        if network.is_empty() {
+            continue;
+        }
+        validate_ref(network, "network").map_err(|_| invalid("network", network))?;
+        args.push("--network".to_string());
+        args.push(network.to_string());
+    }
+    for alias in &spec.network_aliases {
+        let alias = alias.trim();
+        if alias.is_empty() {
+            continue;
+        }
+        validate_ref(alias, "network alias").map_err(|_| invalid("network alias", alias))?;
+        args.push("--network-alias".to_string());
+        args.push(alias.to_string());
+    }
+    if spec.privileged {
+        args.push("--privileged".to_string());
+    }
+
+    args.push(spec.image.clone());
+
+    // `--` keeps the container's own command from being read as more docker
+    // flags, which is why command words only need the control-character guard.
+    if !spec.command.is_empty() {
+        args.push("--".to_string());
+        for word in &spec.command {
+            validate_command_word(word)?;
+            args.push(word.clone());
+        }
+    }
+
+    if args.len() > MAX_ARGV {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            format!(
+                "too many arguments for one docker run ({} > {})",
+                args.len(),
+                MAX_ARGV
+            ),
+        ));
+    }
+    Ok(args)
+}
+
+#[derive(Clone, Copy)]
+enum FieldKind {
+    Path,
+    Size,
+    Cpus,
+    Cpuset,
+    Token,
+}
+
+/// Keys that usually hold a credential. Their values stay out of the preview so
+/// copying the command does not turn into copying a secret to a chat window.
+fn looks_secret(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    [
+        "PASSWORD",
+        "PASSWD",
+        "PWD",
+        "SECRET",
+        "TOKEN",
+        "CREDENTIAL",
+        "PRIVATE",
+        "APIKEY",
+        "API_KEY",
+        "ACCESS_KEY",
+        "AUTH",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
+}
+
+fn preview_word(value: &str) -> String {
+    let plain = !value.is_empty()
+        && value.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '/' | ':' | '=' | '@' | '+' | ',' | '%')
+        });
+    if plain {
+        return value.to_string();
+    }
+    let mut quoted = String::from("'");
+    for ch in value.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+/// Human-readable form of the argv vector. The app never executes this string;
+/// it is shown so the user can see what the form actually means.
+fn preview_command(args: &[String]) -> String {
+    let mut out = String::from("docker");
+    let mut masks_next = false;
+    for arg in args {
+        out.push(' ');
+        if masks_next {
+            masks_next = false;
+            match arg.split_once('=') {
+                Some((key, _)) if looks_secret(key) => {
+                    out.push_str(&preview_word(&format!("{}=***", key)))
+                }
+                _ => out.push_str(&preview_word(arg)),
+            }
+            continue;
+        }
+        masks_next = arg == "-e";
+        out.push_str(&preview_word(arg));
+    }
+    out
+}
+
+fn create_container(distro: &str, spec: &ContainerCreateSpec) -> Result<String, DockerError> {
+    validate_distro(distro)?;
+    ensure_distro_running(distro)?;
+    let args = build_create_args(spec)?;
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    // `docker run` answers with the new container id on stdout.
+    Ok(run_docker(distro, &refs)?.trim().to_string())
+}
+
 /// Keep the newest `MAX_LOG_BYTES` bytes. Docker logs are chronological, so the
 /// end holds the most recent (and usually most relevant) messages.
 fn truncate_stream(value: String) -> String {
@@ -1576,6 +2166,26 @@ pub async fn docker_container_logs(
         .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
 }
 
+/// Create a container from the form. Answers with the new container id.
+#[tauri::command]
+pub async fn docker_container_create(
+    distro: String,
+    spec: ContainerCreateSpec,
+) -> Result<String, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || create_container(&distro, &spec))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+/// Validate a form and render the command it stands for, without touching a
+/// daemon. The create dialog shows this so the user sees the same argument
+/// vector the app will execute.
+#[tauri::command]
+pub fn docker_container_preview(spec: ContainerCreateSpec) -> Result<String, DockerError> {
+    Ok(preview_command(&build_create_args(&spec)?))
+}
+
 #[tauri::command]
 pub async fn docker_remove_image(
     distro: String,
@@ -2520,5 +3130,300 @@ mod tests {
         assert_eq!(value["type"], "error");
         assert_eq!(value["data"]["kind"], "daemonUnavailable");
         assert_eq!(value["data"]["message"], "daemon gone");
+    }
+
+    fn test_spec() -> ContainerCreateSpec {
+        ContainerCreateSpec {
+            image: "nginx:1.27".to_string(),
+            name: "web".to_string(),
+            restart: None,
+            ports: Vec::new(),
+            mounts: Vec::new(),
+            env: Vec::new(),
+            labels: Vec::new(),
+            networks: Vec::new(),
+            network_aliases: Vec::new(),
+            command: Vec::new(),
+            entrypoint: None,
+            working_dir: None,
+            user: None,
+            hostname: None,
+            memory: None,
+            memory_reservation: None,
+            cpus: None,
+            cpuset: None,
+            privileged: false,
+            publish_all: false,
+            pull_always: false,
+        }
+    }
+
+    fn bind(source: &str, target: &str, kind: MountKind) -> MountSpec {
+        MountSpec {
+            source: Some(source.to_string()),
+            target: target.to_string(),
+            read_only: false,
+            kind,
+        }
+    }
+
+    fn port(container: u16, host: Option<u16>, ip: Option<&str>, proto: Option<&str>) -> PortSpec {
+        PortSpec {
+            container_port: container,
+            host_port: host,
+            host_ip: ip.map(str::to_string),
+            protocol: proto.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn build_create_args_lays_out_the_documented_argv() {
+        let mut spec = test_spec();
+        spec.restart = Some("unless-stopped".to_string());
+        spec.pull_always = true;
+        spec.working_dir = Some("/srv/app".to_string());
+        spec.user = Some("1000:1000".to_string());
+        spec.hostname = Some("web01".to_string());
+        spec.entrypoint = Some("/docker-entrypoint.sh".to_string());
+        spec.memory = Some("512m".to_string());
+        spec.memory_reservation = Some("128m".to_string());
+        spec.cpus = Some("1.5".to_string());
+        spec.cpuset = Some("0-3".to_string());
+        spec.ports = vec![
+            port(80, Some(8080), Some("127.0.0.1"), None),
+            port(53, Some(5353), None, Some("udp")),
+        ];
+        spec.mounts = vec![
+            MountSpec {
+                source: Some("/data/html".to_string()),
+                target: "/usr/share/nginx/html".to_string(),
+                read_only: true,
+                kind: MountKind::Bind,
+            },
+            bind("db_data", "/var/lib/mysql", MountKind::Volume),
+            MountSpec {
+                source: None,
+                target: "/dev/shm".to_string(),
+                read_only: false,
+                kind: MountKind::Tmpfs,
+            },
+        ];
+        spec.env = vec![EnvSpec {
+            key: "MODE".to_string(),
+            value: "production".to_string(),
+        }];
+        spec.labels = vec![EnvSpec {
+            key: "app.tier".to_string(),
+            value: "web".to_string(),
+        }];
+        spec.networks = vec!["backend".to_string()];
+        spec.network_aliases = vec!["api".to_string()];
+        spec.command = vec!["nginx".to_string(), "-g".to_string(), "daemon off;".to_string()];
+
+        let args = build_create_args(&spec).expect("spec should be valid");
+        let expected = [
+            "run",
+            "--detach",
+            "--name",
+            "web",
+            "--restart",
+            "unless-stopped",
+            "--pull",
+            "always",
+            "-w",
+            "/srv/app",
+            "-u",
+            "1000:1000",
+            "--hostname",
+            "web01",
+            "--entrypoint",
+            "/docker-entrypoint.sh",
+            "--memory",
+            "512m",
+            "--memory-reservation",
+            "128m",
+            "--cpus",
+            "1.5",
+            "--cpuset-cpus",
+            "0-3",
+            "-p",
+            "127.0.0.1:8080:80/tcp",
+            "-p",
+            "5353:53/udp",
+            "--mount",
+            "type=bind,source=/data/html,target=/usr/share/nginx/html,readonly",
+            "--mount",
+            "type=volume,source=db_data,target=/var/lib/mysql",
+            "--mount",
+            "type=tmpfs,target=/dev/shm",
+            "-e",
+            "MODE=production",
+            "-l",
+            "app.tier=web",
+            "--network",
+            "backend",
+            "--network-alias",
+            "api",
+            "nginx:1.27",
+            "--",
+            "nginx",
+            "-g",
+            "daemon off;",
+        ];
+
+        let expected: Vec<String> = expected.iter().map(|a| a.to_string()).collect();
+        assert_eq!(args, expected);
+    }
+
+    #[test]
+    fn create_spec_refutes_option_injection_in_every_free_form_field() {
+        // A value that starts with `-` would be read as another docker option:
+        // the argv goes straight to the CLI, so the guard has to be in Rust.
+        let cases: Vec<(&str, Box<dyn Fn(&mut ContainerCreateSpec)>)> = vec![
+            ("name", Box::new(|s| s.name = "--privileged".to_string())),
+            ("working dir", Box::new(|s| s.working_dir = Some("-v".to_string()))),
+            ("user", Box::new(|s| s.user = Some("-u".to_string()))),
+            ("entrypoint", Box::new(|s| s.entrypoint = Some("--rm".to_string()))),
+            ("hostname", Box::new(|s| s.hostname = Some("-h".to_string()))),
+            (
+                "relative bind path",
+                Box::new(|s| s.mounts = vec![bind("etc", "/x", MountKind::Bind)]),
+            ),
+            (
+                "dot dot bind path",
+                Box::new(|s| s.mounts = vec![bind("/data/../../etc", "/x", MountKind::Bind)]),
+            ),
+            (
+                "volume name",
+                Box::new(|s| s.mounts = vec![bind("-x", "/x", MountKind::Volume)]),
+            ),
+            (
+                "tmpfs source",
+                Box::new(|s| s.mounts = vec![bind("/dev/sda", "/x", MountKind::Tmpfs)]),
+            ),
+            (
+                "mount target",
+                Box::new(|s| s.mounts = vec![bind("v", "relative/target", MountKind::Volume)]),
+            ),
+            (
+                "env key",
+                Box::new(|s| {
+                    s.env = vec![EnvSpec {
+                        key: "1BAD".to_string(),
+                        value: "x".to_string(),
+                    }]
+                }),
+            ),
+            (
+                "label key",
+                Box::new(|s| {
+                    s.labels = vec![EnvSpec {
+                        key: "has=equals".to_string(),
+                        value: "x".to_string(),
+                    }]
+                }),
+            ),
+            ("network", Box::new(|s| s.networks = vec!["-e".to_string()])),
+            ("alias", Box::new(|s| s.network_aliases = vec!["-x".to_string()])),
+            ("restart", Box::new(|s| s.restart = Some("on-failure:0".to_string()))),
+            (
+                "protocol",
+                Box::new(|s| s.ports = vec![port(80, None, None, Some("icmp"))]),
+            ),
+            (
+                "host ip hostname",
+                Box::new(|s| s.ports = vec![port(80, Some(8080), Some("evil.example"), None)]),
+            ),
+            (
+                "ip without host port",
+                Box::new(|s| s.ports = vec![port(80, None, Some("127.0.0.1"), None)]),
+            ),
+            ("memory", Box::new(|s| s.memory = Some("0".to_string()))),
+            ("cpus", Box::new(|s| s.cpus = Some("0".to_string()))),
+            ("cpuset", Box::new(|s| s.cpuset = Some("0;rm".to_string()))),
+            (
+                "control character",
+                Box::new(|s| s.command = vec!["sh\u{7}".to_string()]),
+            ),
+        ];
+
+        for (what, mutate) in cases {
+            let mut spec = test_spec();
+            mutate(&mut spec);
+            let error = build_create_args(&spec)
+                .err()
+                .unwrap_or_else(|| panic!("{} must be rejected", what));
+            assert_eq!(error.kind, DockerErrorKind::InvalidArgument, "{}", what);
+        }
+    }
+
+    #[test]
+    fn command_words_after_the_separator_are_not_docker_options() {
+        let mut spec = test_spec();
+        // `-g` belongs to nginx, not to docker, and is safe because everything
+        // after `--` stops being parsed as a docker option.
+        spec.command = vec!["-g".to_string(), "daemon off;".to_string()];
+
+        let args = build_create_args(&spec).expect("command should be accepted");
+        let image_at = args.iter().position(|a| a == "nginx:1.27").unwrap();
+
+        assert_eq!(args[image_at + 1], "--");
+        assert_eq!(args[image_at + 2], "-g");
+        assert_eq!(args[image_at + 3], "daemon off;");
+    }
+
+    #[test]
+    fn create_spec_enforces_collection_bounds() {
+        let oversized = PortSpec {
+            container_port: 8080,
+            host_port: None,
+            host_ip: None,
+            protocol: None,
+        };
+        let mut spec = test_spec();
+        spec.ports = vec![oversized.clone(); MAX_PORTS + 1];
+        assert!(build_create_args(&spec).is_err());
+
+        let mut spec = test_spec();
+        spec.env = vec![
+            EnvSpec {
+                key: "K".to_string(),
+                value: "v".to_string(),
+            };
+            MAX_ENV + 1
+        ];
+        assert!(build_create_args(&spec).is_err());
+
+        // The same shape just inside the limit is accepted.
+        let mut spec = test_spec();
+        spec.ports = vec![oversized; MAX_PORTS];
+        assert!(build_create_args(&spec).is_ok());
+    }
+
+    #[test]
+    fn preview_quotes_for_reading_and_masks_credentials_but_never_changes_argv() {
+        let mut spec = test_spec();
+        spec.command = vec!["sh".to_string(), "-c".to_string(), "echo a b".to_string()];
+        spec.env = vec![
+            EnvSpec {
+                key: "DB_PASSWORD".to_string(),
+                value: "hunter2".to_string(),
+            },
+            EnvSpec {
+                key: "APP_MODE".to_string(),
+                value: "prod".to_string(),
+            },
+        ];
+
+        let args = build_create_args(&spec).expect("spec should be valid");
+        let preview = preview_command(&args);
+
+        assert!(preview.starts_with("docker run --detach --name web"));
+        assert!(preview.contains("APP_MODE=prod"));
+        assert!(preview.contains("DB_PASSWORD=***"));
+        assert!(!preview.contains("hunter2"));
+        // A value with a space is quoted for display; argv keeps it as one word.
+        assert!(preview.contains("'echo a b'"));
+        assert!(args.iter().any(|a| a == "echo a b"));
     }
 }

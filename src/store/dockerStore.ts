@@ -14,6 +14,7 @@ import i18n from "../i18n";
 import { useNotificationStore } from "./notificationStore";
 import type {
   ContainerActionName,
+  ContainerCreateSpec,
   DockerContainer,
   DockerEngine,
   DockerError,
@@ -60,6 +61,8 @@ export interface DockerStore {
   clearError: () => void;
 
   containerAction: (distro: string, id: string, action: ContainerActionName) => Promise<boolean>;
+  /** One-shot write, so it takes the page lock like the other actions. */
+  createContainer: (distro: string, spec: ContainerCreateSpec) => Promise<boolean>;
   removeImage: (distro: string, id: string, force?: boolean) => Promise<boolean>;
   pruneImages: (distro: string) => Promise<boolean>;
   removeVolume: (distro: string, name: string) => Promise<boolean>;
@@ -229,6 +232,11 @@ export const useDockerStore = create<DockerStore>((set, get) => {
     containerAction: (distro, id, action) =>
       perform(`container:${action}:${id}`, distro, (target) =>
         dockerService.containerAction(target, id, action),
+      ),
+
+    createContainer: (distro, spec) =>
+      perform("container:create", distro, (target) =>
+        dockerService.createContainer(target, spec).then(() => undefined),
       ),
 
     removeImage: (distro, id, force = false) =>

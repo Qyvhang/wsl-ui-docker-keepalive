@@ -5,6 +5,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   ContainerActionName,
+  ContainerCreateSpec,
   DockerError,
   DockerErrorKind,
   DockerLogs,
@@ -86,6 +87,18 @@ export const dockerService = {
 
   containerLogs: (distro: string, id: string, tail?: number) =>
     call<DockerLogs>("docker_container_logs", { distro, id, tail }),
+
+  /** Create a container; resolves to the new container id. */
+  createContainer: (distro: string, spec: ContainerCreateSpec) =>
+    call<string>("docker_container_create", { distro, spec }),
+
+  /**
+   * The command this spec stands for, rendered by the same code that builds the
+   * argv. Credential-shaped env values come back masked, so copying the preview
+   * does not copy a secret out of the dialog.
+   */
+  previewContainer: (spec: ContainerCreateSpec) =>
+    call<string>("docker_container_preview", { spec }),
 
   /**
    * Start the live stats stream; samples arrive through the channel. `session`

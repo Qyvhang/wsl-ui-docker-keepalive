@@ -108,3 +108,58 @@ export type ContainerActionName = "start" | "stop" | "restart" | "remove" | "unp
 export type StatsEvent =
   | { type: "stats"; data: DockerContainerStats }
   | { type: "error"; data: DockerError };
+
+// ==================== Container creation ====================
+
+/** Mirrors `ContainerCreateSpec` and friends in `src-tauri/src/docker.rs`. The
+ * Rust side is the authority: it validates every field and builds the argv, so
+ * the UI cannot express a command the backend would refuse. */
+
+export type MountKind = "bind" | "volume" | "tmpfs";
+
+export type RestartPolicy = "no" | "always" | "unless-stopped" | "on-failure";
+
+export interface PortSpec {
+  containerPort: number;
+  hostPort?: number | null;
+  /** Bind the published port to one interface, e.g. 127.0.0.1. */
+  hostIp?: string | null;
+  protocol?: "tcp" | "udp" | "sctp" | null;
+}
+
+export interface MountSpec {
+  /** Host path for a bind, volume name for a volume, absent for tmpfs. */
+  source?: string | null;
+  target: string;
+  readOnly: boolean;
+  kind: MountKind;
+}
+
+export interface EnvSpec {
+  key: string;
+  value: string;
+}
+
+export interface ContainerCreateSpec {
+  image: string;
+  name: string;
+  restart?: string | null;
+  ports: PortSpec[];
+  mounts: MountSpec[];
+  env: EnvSpec[];
+  labels: EnvSpec[];
+  networks: string[];
+  networkAliases: string[];
+  command: string[];
+  entrypoint?: string | null;
+  workingDir?: string | null;
+  user?: string | null;
+  hostname?: string | null;
+  memory?: string | null;
+  memoryReservation?: string | null;
+  cpus?: string | null;
+  cpuset?: string | null;
+  privileged: boolean;
+  publishAll: boolean;
+  pullAlways: boolean;
+}

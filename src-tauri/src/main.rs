@@ -611,6 +611,8 @@ fn main() {
             // Docker commands
             docker::docker_container_action,
             docker::docker_container_logs,
+            docker::docker_container_create,
+            docker::docker_container_preview,
             docker::docker_snapshot,
             docker::docker_stats_start,
             docker::docker_stats_stop,

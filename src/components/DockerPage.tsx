@@ -12,6 +12,7 @@ import { useDistroStore } from "../store/distroStore";
 import { useDockerStore, type DockerTab } from "../store/dockerStore";
 import type {
   ContainerActionName,
+  ContainerCreateSpec,
   DockerContainer,
   DockerContainerStats,
   DockerError,
@@ -20,6 +21,10 @@ import type {
   DockerNetwork,
   DockerPortBinding,
   DockerVolume,
+  EnvSpec,
+  MountKind,
+  MountSpec,
+  PortSpec,
   StatsEvent,
 } from "../types/docker";
 import { dockerService, normalizeDockerError } from "../services/dockerService";
@@ -28,6 +33,7 @@ import { setupCommandsFor } from "./dockerSetup";
 import { useNotificationStore } from "../store/notificationStore";
 import { Button, IconButton } from "./ui/Button";
 import { Modal } from "./ui/Modal";
+import { Checkbox, Input, Select } from "./ui/Input";
 import { LoadingSpinner } from "./ui/States";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { NotificationBanner } from "./NotificationBanner";
@@ -132,6 +138,675 @@ function statsFor(
 
 /** Built-in Docker networks cannot be removed. */
 const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
+
+/** Replace one row of a repeatable field without rebuilding the list by hand. */
+function patchRow<T>(rows: T[], index: number, patch: Partial<T>): T[] {
+  return rows.map((row, i) => (i === index ? { ...row, ...patch } : row));
+}
+
+const SECTION_LABEL =
+  "text-[11px] font-mono uppercase tracking-wider text-theme-text-muted mb-2 flex items-center justify-between";
+
+/**
+ * Create-container form. The command preview is produced by the same Rust
+ * builder that will run, and it reports the backend's own validation errors as
+ * the user types, so the form cannot promise a command the daemon would refuse.
+ */
+function CreateDialog({
+  images,
+  networks,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  images: DockerImage[];
+  networks: DockerNetwork[];
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (spec: ContainerCreateSpec) => Promise<boolean>;
+}) {
+  const { t } = useTranslation("docker");
+  const [image, setImage] = useState(images[0]?.repoTags[0] ?? images[0]?.id ?? "");
+  const [name, setName] = useState("");
+  const [restart, setRestart] = useState("unless-stopped");
+  const [ports, setPorts] = useState<PortSpec[]>([]);
+  const [mounts, setMounts] = useState<MountSpec[]>([]);
+  const [env, setEnv] = useState<EnvSpec[]>([]);
+  const [labels, setLabels] = useState<EnvSpec[]>([]);
+  const [command, setCommand] = useState<string[]>([]);
+  const [networkNames, setNetworkNames] = useState<string[]>([]);
+  const [entrypoint, setEntrypoint] = useState("");
+  const [workingDir, setWorkingDir] = useState("");
+  const [user, setUser] = useState("");
+  const [hostname, setHostname] = useState("");
+  const [memory, setMemory] = useState("");
+  const [memoryReservation, setMemoryReservation] = useState("");
+  const [cpus, setCpus] = useState("");
+  const [cpuset, setCpuset] = useState("");
+  const [privileged, setPrivileged] = useState(false);
+  const [publishAll, setPublishAll] = useState(false);
+  const [pullAlways, setPullAlways] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [preview, setPreview] = useState("");
+  const [previewError, setPreviewError] = useState<DockerError | null>(null);
+  const [submitError, setSubmitError] = useState<DockerError | null>(null);
+  const [confirmPrivileged, setConfirmPrivileged] = useState(false);
+
+  const spec: ContainerCreateSpec = useMemo(
+    () => ({
+      image: image.trim(),
+      name: name.trim(),
+      restart,
+      ports,
+      mounts,
+      env,
+      labels,
+      networks: networkNames,
+      networkAliases: [],
+      command,
+      entrypoint: entrypoint.trim() || null,
+      workingDir: workingDir.trim() || null,
+      user: user.trim() || null,
+      hostname: hostname.trim() || null,
+      memory: memory.trim() || null,
+      memoryReservation: memoryReservation.trim() || null,
+      cpus: cpus.trim() || null,
+      cpuset: cpuset.trim() || null,
+      privileged,
+      publishAll,
+      pullAlways,
+    }),
+    [
+      image,
+      name,
+      restart,
+      ports,
+      mounts,
+      env,
+      labels,
+      command,
+      networkNames,
+      entrypoint,
+      workingDir,
+      user,
+      hostname,
+      memory,
+      memoryReservation,
+      cpus,
+      cpuset,
+      privileged,
+      publishAll,
+      pullAlways,
+    ],
+  );
+
+  // Debounced: the preview command is a pure call, but typing should not pay an
+  // IPC round trip per keystroke.
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      dockerService
+        .previewContainer(spec)
+        .then((command) => {
+          if (cancelled) return;
+          setPreview(command);
+          setPreviewError(null);
+        })
+        .catch((raw) => {
+          if (cancelled) return;
+          setPreview("");
+          setPreviewError(normalizeDockerError(raw));
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [spec]);
+
+  const submit = useCallback(async () => {
+    if (privileged && !confirmPrivileged) {
+      setConfirmPrivileged(true);
+      return;
+    }
+    const ok = await onSubmit(spec);
+    if (!ok) {
+      setSubmitError(useDockerStore.getState().error);
+      setConfirmPrivileged(false);
+    }
+  }, [confirmPrivileged, onSubmit, privileged, spec]);
+
+  const toggleNetwork = (name: string) =>
+    setNetworkNames((current) =>
+      current.includes(name) ? current.filter((n) => n !== name) : [...current, name],
+    );
+
+  return (
+    <Modal isOpen onClose={onClose} size="xl" labelledBy="docker-create-title">
+      <div className="flex max-h-[78vh] flex-col gap-4 overflow-hidden p-5">
+        <div className="flex items-center justify-between">
+          <h2 id="docker-create-title" className="text-sm font-semibold text-theme-text-primary">
+            {t("create.title")}
+          </h2>
+          <IconButton icon={<CloseIcon size="sm" />} label={t("close")} variant="ghost" size="sm" onClick={onClose} />
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto pr-1">
+          {submitError && (
+            <div
+              className="flex items-start gap-2 rounded-md border border-theme-status-error/40 bg-theme-status-error/10 px-3 py-2 text-xs"
+              role="alert"
+              data-testid="docker-create-error"
+            >
+              <ErrorCircleIcon size="sm" className="text-theme-status-error mt-0.5 shrink-0" />
+              <div className="min-w-0 break-words text-theme-text-secondary">
+                <span className="font-mono uppercase tracking-wider text-theme-status-error">
+                  {t(`errorKind.${submitError.kind}`)}
+                </span>
+                <span className="ml-2">{submitError.message}</span>
+              </div>
+            </div>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              size="sm"
+              label={t("create.image")}
+              value={image}
+              onChange={(event) => setImage(event.target.value)}
+              placeholder="nginx:1.27"
+              data-testid="docker-create-image"
+            />
+            <Input
+              size="sm"
+              label={t("create.name")}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="web"
+              helperText={t("create.nameHint")}
+              data-testid="docker-create-name"
+            />
+            <Select
+              size="sm"
+              label={t("create.restart")}
+              value={restart}
+              onChange={(event) => setRestart(event.target.value)}
+              options={[
+                { value: "unless-stopped", label: t("create.restartUnlessStopped") },
+                { value: "always", label: t("create.restartAlways") },
+                { value: "on-failure", label: t("create.restartOnFailure") },
+                { value: "no", label: t("create.restartNo") },
+              ]}
+              data-testid="docker-create-restart"
+            />
+            <Select
+              size="sm"
+              label={t("create.imageSuggest")}
+              value=""
+              onChange={(event) => event.target.value && setImage(event.target.value)}
+              options={images.flatMap((entry) =>
+                entry.repoTags.length > 0
+                  ? entry.repoTags.map((tag) => ({ value: tag, label: tag }))
+                  : [{ value: entry.id, label: entry.id }],
+              )}
+              placeholder={t("create.imageSuggestEmpty")}
+              data-testid="docker-create-image-suggest"
+            />
+          </div>
+
+          <section>
+            <p className={SECTION_LABEL}>
+              <span>{t("create.ports")}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setPorts((rows) => [...rows, { containerPort: 80, protocol: "tcp" }])}
+                data-testid="docker-create-add-port"
+              >
+                {t("create.addPort")}
+              </Button>
+            </p>
+            {ports.length === 0 ? (
+              <p className="text-xs text-theme-text-muted">{t("containers.noPorts")}</p>
+            ) : (
+              <div className="space-y-2">
+                {ports.map((row, index) => (
+                  <div key={index} className="flex flex-wrap items-end gap-2">
+                    <Input
+                      size="sm"
+                      className="w-24"
+                      label={t("create.hostPort")}
+                      value={row.hostPort === undefined || row.hostPort === null ? "" : String(row.hostPort)}
+                      onChange={(event) =>
+                        setPorts((rows) =>
+                          patchRow(rows, index, {
+                            hostPort: event.target.value ? Number(event.target.value) : undefined,
+                          }),
+                        )
+                      }
+                    />
+                    <Input
+                      size="sm"
+                      className="w-24"
+                      label={t("create.containerPort")}
+                      value={String(row.containerPort)}
+                      onChange={(event) =>
+                        setPorts((rows) =>
+                          patchRow(rows, index, { containerPort: Number(event.target.value) || 0 }),
+                        )
+                      }
+                    />
+                    <Input
+                      size="sm"
+                      className="w-36"
+                      label={t("create.hostIp")}
+                      value={row.hostIp ?? ""}
+                      placeholder="127.0.0.1"
+                      onChange={(event) =>
+                        setPorts((rows) =>
+                          patchRow(rows, index, { hostIp: event.target.value || undefined }),
+                        )
+                      }
+                    />
+                    <Select
+                      size="sm"
+                      className="w-24"
+                      label={t("create.protocol")}
+                      value={row.protocol ?? "tcp"}
+                      onChange={(event) =>
+                        setPorts((rows) => patchRow(rows, index, {
+                          protocol: event.target.value as PortSpec["protocol"],
+                        }))
+                      }
+                      options={[
+                        { value: "tcp", label: "tcp" },
+                        { value: "udp", label: "udp" },
+                        { value: "sctp", label: "sctp" },
+                      ]}
+                    />
+                    <IconButton
+                      icon={<TrashIcon size="sm" />}
+                      label={t("create.removeRow")}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setPorts((rows) => rows.filter((_, i) => i !== index))}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <p className={SECTION_LABEL}>
+              <span>{t("create.mounts")}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setMounts((rows) => [
+                    ...rows,
+                    { kind: "volume", source: "", target: "", readOnly: false },
+                  ])
+                }
+                data-testid="docker-create-add-mount"
+              >
+                {t("create.addMount")}
+              </Button>
+            </p>
+            {mounts.length === 0 ? (
+              <p className="text-xs text-theme-text-muted">{t("create.mountsEmpty")}</p>
+            ) : (
+              <div className="space-y-2">
+                {mounts.map((row, index) => (
+                  <div key={index} className="flex flex-wrap items-end gap-2">
+                    <Select
+                      size="sm"
+                      className="w-28"
+                      label={t("create.mountKind")}
+                      value={row.kind}
+                      onChange={(event) =>
+                        setMounts((rows) =>
+                          patchRow(rows, index, { kind: event.target.value as MountKind }),
+                        )
+                      }
+                      options={[
+                        { value: "volume", label: t("create.kindVolume") },
+                        { value: "bind", label: t("create.kindBind") },
+                        { value: "tmpfs", label: t("create.kindTmpfs") },
+                      ]}
+                    />
+                    <Input
+                      size="sm"
+                      className="min-w-40 flex-1"
+                      label={row.kind === "volume" ? t("create.volumeName") : t("create.sourcePath")}
+                      value={row.source ?? ""}
+                      disabled={row.kind === "tmpfs"}
+                      placeholder={row.kind === "bind" ? "/data/app" : "app_data"}
+                      onChange={(event) =>
+                        setMounts((rows) =>
+                          patchRow(rows, index, { source: event.target.value }),
+                        )
+                      }
+                    />
+                    <Input
+                      size="sm"
+                      className="min-w-40 flex-1"
+                      label={t("create.targetPath")}
+                      value={row.target}
+                      placeholder="/var/lib/data"
+                      onChange={(event) =>
+                        setMounts((rows) => patchRow(rows, index, { target: event.target.value }),
+                        )
+                      }
+                    />
+                    <Checkbox
+                      label={t("create.readOnly")}
+                      checked={row.readOnly}
+                      onChange={(event) =>
+                        setMounts((rows) => patchRow(rows, index, { readOnly: event.target.checked }),
+                        )
+                      }
+                    />
+                    <IconButton
+                      icon={<TrashIcon size="sm" />}
+                      label={t("create.removeRow")}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setMounts((rows) => rows.filter((_, i) => i !== index))}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <KeyValueSection
+              title={t("create.env")}
+              addLabel={t("create.addEnv")}
+              emptyLabel={t("create.envEmpty")}
+              keyPlaceholder="MODE"
+              valuePlaceholder="production"
+              note={t("create.envNote")}
+              rows={env}
+              onChange={setEnv}
+            />
+            <KeyValueSection
+              title={t("create.labels")}
+              addLabel={t("create.addLabel")}
+              emptyLabel={t("create.labelsEmpty")}
+              keyPlaceholder="app.tier"
+              valuePlaceholder="web"
+              rows={labels}
+              onChange={setLabels}
+            />
+          </div>
+
+          <section>
+            <p className={SECTION_LABEL}>
+              <span>{t("create.networks")}</span>
+            </p>
+            {networks.length === 0 ? (
+              <p className="text-xs text-theme-text-muted">{t("create.networksEmpty")}</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {networks.map((network) => (
+                  <button
+                    key={network.id}
+                    type="button"
+                    onClick={() => toggleNetwork(network.name)}
+                    className={`rounded-md border px-2 py-1 text-xs transition-colors ${
+                      networkNames.includes(network.name)
+                        ? "border-theme-accent-primary/40 bg-theme-accent-primary/20 text-theme-accent-primary"
+                        : "border-theme-border-primary text-theme-text-muted hover:text-theme-text-secondary"
+                    }`}
+                  >
+                    {network.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <p className={SECTION_LABEL}>
+              <span>{t("create.command")}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setCommand((rows) => [...rows, ""])}
+                data-testid="docker-create-add-command"
+              >
+                {t("create.addCommandArg")}
+              </Button>
+            </p>
+            {command.length === 0 ? (
+              <p className="text-xs text-theme-text-muted">{t("create.commandEmpty")}</p>
+            ) : (
+              <div className="space-y-2">
+                {command.map((word, index) => (
+                  <div key={index} className="flex items-end gap-2">
+                    <Input
+                      size="sm"
+                      className="flex-1"
+                      value={word}
+                      onChange={(event) =>
+                        setCommand((rows) => rows.map((w, i) => (i === index ? event.target.value : w)))
+                      }
+                    />
+                    <IconButton
+                      icon={<TrashIcon size="sm" />}
+                      label={t("create.removeRow")}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setCommand((rows) => rows.filter((_, i) => i !== index))}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((open) => !open)}
+            className="text-xs font-mono uppercase tracking-wider text-theme-text-muted hover:text-theme-text-secondary"
+            data-testid="docker-create-advanced-toggle"
+          >
+            {showAdvanced ? "▾" : "▸"} {t("create.advanced")}
+          </button>
+
+          {showAdvanced && (
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input
+                  size="sm"
+                  label={t("create.entrypoint")}
+                  value={entrypoint}
+                  onChange={(event) => setEntrypoint(event.target.value)}
+                />
+                <Input
+                  size="sm"
+                  label={t("create.workingDir")}
+                  value={workingDir}
+                  placeholder="/srv/app"
+                  onChange={(event) => setWorkingDir(event.target.value)}
+                />
+                <Input
+                  size="sm"
+                  label={t("create.user")}
+                  value={user}
+                  placeholder="1000:1000"
+                  onChange={(event) => setUser(event.target.value)}
+                />
+                <Input
+                  size="sm"
+                  label={t("create.hostname")}
+                  value={hostname}
+                  onChange={(event) => setHostname(event.target.value)}
+                />
+                <Input
+                  size="sm"
+                  label={t("create.memory")}
+                  value={memory}
+                  placeholder="512m"
+                  onChange={(event) => setMemory(event.target.value)}
+                />
+                <Input
+                  size="sm"
+                  label={t("create.memoryReservation")}
+                  value={memoryReservation}
+                  placeholder="128m"
+                  onChange={(event) => setMemoryReservation(event.target.value)}
+                />
+                <Input
+                  size="sm"
+                  label={t("create.cpus")}
+                  value={cpus}
+                  placeholder="1.5"
+                  onChange={(event) => setCpus(event.target.value)}
+                />
+                <Input
+                  size="sm"
+                  label={t("create.cpuset")}
+                  value={cpuset}
+                  placeholder="0-3"
+                  onChange={(event) => setCpuset(event.target.value)}
+                />
+              </div>
+              <Checkbox
+                label={t("create.pullAlways")}
+                checked={pullAlways}
+                onChange={(event) => setPullAlways(event.target.checked)}
+              />
+              <Checkbox
+                label={t("create.publishAll")}
+                checked={publishAll}
+                onChange={(event) => setPublishAll(event.target.checked)}
+              />
+              <Checkbox
+                label={t("create.privileged")}
+                description={t("create.privilegedHint")}
+                checked={privileged}
+                onChange={(event) => {
+                  setPrivileged(event.target.checked);
+                  setConfirmPrivileged(false);
+                }}
+              />
+              {privileged && (
+                <p
+                  className="rounded-md border border-theme-status-warning/40 bg-theme-status-warning/10 px-3 py-2 text-xs text-theme-text-secondary"
+                  data-testid="docker-create-privileged-warning"
+                >
+                  {t("create.privilegedWarning")}
+                </p>
+              )}
+            </div>
+          )}
+
+          <section>
+            <p className={SECTION_LABEL}>
+              <span>{t("create.preview")}</span>
+            </p>
+            <pre
+              className="overflow-x-auto whitespace-pre-wrap rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] text-theme-text-secondary"
+              data-testid="docker-create-preview"
+            >
+              {preview || (previewError ? previewError.message : t("create.previewPending"))}
+            </pre>
+            <p className="mt-1 text-[11px] text-theme-text-muted">{t("create.previewNote")}</p>
+          </section>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-theme-border-primary pt-3">
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+            {t("close")}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => void submit()}
+            disabled={busy || Boolean(previewError) || !spec.image || !spec.name}
+            data-testid="docker-create-submit"
+          >
+            {confirmPrivileged ? t("create.confirmPrivileged") : t("create.submit")}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Two-column repeatable key/value rows (env vars and labels share the shape). */
+function KeyValueSection({
+  title,
+  addLabel,
+  emptyLabel,
+  note,
+  keyPlaceholder,
+  valuePlaceholder,
+  rows,
+  onChange,
+}: {
+  title: string;
+  addLabel: string;
+  emptyLabel: string;
+  note?: string;
+  keyPlaceholder: string;
+  valuePlaceholder: string;
+  rows: EnvSpec[];
+  onChange: (rows: EnvSpec[]) => void;
+}) {
+  const { t } = useTranslation("docker");
+  return (
+    <section>
+      <p className={SECTION_LABEL}>
+        <span>{title}</span>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => onChange([...rows, { key: "", value: "" }])}
+        >
+          {addLabel}
+        </Button>
+      </p>
+      {rows.length === 0 ? (
+        <p className="text-xs text-theme-text-muted">{emptyLabel}</p>
+      ) : (
+        <div className="space-y-2">
+          {rows.map((row, index) => (
+            <div key={index} className="flex items-end gap-2">
+              <Input
+                size="sm"
+                className="min-w-0 flex-1"
+                value={row.key}
+                placeholder={keyPlaceholder}
+                onChange={(event) => onChange(patchRow(rows, index, { key: event.target.value }))}
+              />
+              <Input
+                size="sm"
+                className="min-w-0 flex-1"
+                value={row.value}
+                placeholder={valuePlaceholder}
+                onChange={(event) => onChange(patchRow(rows, index, { value: event.target.value }))}
+              />
+              <IconButton
+                icon={<TrashIcon size="sm" />}
+                label={t("create.removeRow")}
+                variant="ghost"
+                size="sm"
+                onClick={() => onChange(rows.filter((_, i) => i !== index))}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      {note && <p className="mt-1 text-[11px] text-theme-text-muted">{note}</p>}
+    </section>
+  );
+}
+
 
 /**
  * What to run inside the distribution so the engine becomes reachable. The
@@ -243,6 +918,7 @@ export function DockerPage() {
   const refresh = useDockerStore((s) => s.refresh);
   const clearError = useDockerStore((s) => s.clearError);
   const containerAction = useDockerStore((s) => s.containerAction);
+  const createContainer = useDockerStore((s) => s.createContainer);
   const removeImage = useDockerStore((s) => s.removeImage);
   const pruneImages = useDockerStore((s) => s.pruneImages);
   const removeVolume = useDockerStore((s) => s.removeVolume);
@@ -262,6 +938,7 @@ export function DockerPage() {
   );
 
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [logsTarget, setLogsTarget] = useState<{ distro: string; container: DockerContainer } | null>(
     null,
   );
@@ -363,6 +1040,7 @@ export function DockerPage() {
   // selection changes; the resources it names belong to another engine.
   useEffect(() => {
     setConfirm(null);
+    setCreateOpen(false);
     setLogsTarget(null);
     setLogsData(null);
     setLogsError(null);
@@ -866,6 +1544,19 @@ export function DockerPage() {
             <span className="max-w-[180px] truncate">{engineBadge.label}</span>
           </span>
 
+          {engine?.available && (
+            <Button
+              variant="primary"
+              size="sm"
+              data-testid="docker-create-button"
+              disabled={busy}
+              onClick={() => setCreateOpen(true)}
+              icon={<PlayIcon size="sm" />}
+            >
+              {t("create.button")}
+            </Button>
+          )}
+
           <Button
             variant="secondary"
             size="sm"
@@ -1105,6 +1796,20 @@ export function DockerPage() {
           )}
         </div>
       </Modal>
+
+      {createOpen && distro && (
+        <CreateDialog
+          images={images}
+          networks={networks}
+          busy={busy}
+          onClose={() => setCreateOpen(false)}
+          onSubmit={async (spec) => {
+            const ok = await createContainer(distro, spec);
+            if (ok) setCreateOpen(false);
+            return ok;
+          }}
+        />
+      )}
 
       <ConfirmDialog
         isOpen={Boolean(confirm)}

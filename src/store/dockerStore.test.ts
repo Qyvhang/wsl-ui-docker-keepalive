@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { DockerEngine, DockerSnapshot } from "../types/docker";
+import type { ContainerCreateSpec, DockerEngine, DockerSnapshot } from "../types/docker";
 
 const { service } = vi.hoisted(() => ({
   service: {
     snapshot: vi.fn(),
     containerAction: vi.fn(),
     containerLogs: vi.fn(),
+    createContainer: vi.fn(),
+    previewContainer: vi.fn(),
     removeImage: vi.fn(),
     pruneImages: vi.fn(),
     removeVolume: vi.fn(),
@@ -424,5 +426,47 @@ describe("dockerStore", () => {
     // beforeEach installs a clean snapshot, so the next refresh is complete.
     await useDockerStore.getState().refresh({ silent: true });
     expect(useDockerStore.getState().snapshotErrors).toEqual([]);
+  });
+
+  const createSpec: ContainerCreateSpec = {
+    image: "nginx:1.27",
+    name: "web",
+    ports: [],
+    mounts: [],
+    env: [],
+    labels: [],
+    networks: [],
+    networkAliases: [],
+    command: [],
+    privileged: false,
+    publishAll: false,
+    pullAlways: false,
+  };
+
+  it("locks the page for a create and refreshes after it lands", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+    let resolveCreate!: (id: string) => void;
+    service.createContainer.mockImplementationOnce(
+      () => new Promise<string>((resolve) => (resolveCreate = resolve)),
+    );
+
+    const pending = useDockerStore.getState().createContainer("Ubuntu", createSpec);
+    expect(useDockerStore.getState().pendingAction).toBe("container:create");
+
+    resolveCreate("deadbeef");
+    expect(await pending).toBe(true);
+    expect(service.createContainer).toHaveBeenCalledWith("Ubuntu", expect.objectContaining({ name: "web" }));
+    // The new container must appear without another manual refresh.
+    expect(service.snapshot).toHaveBeenCalledWith("Ubuntu");
+    expect(useDockerStore.getState().pendingAction).toBeNull();
+  });
+
+  it("refuses a create aimed at a distro that is no longer selected", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+
+    const ok = await useDockerStore.getState().createContainer("Debian", createSpec);
+
+    expect(ok).toBe(false);
+    expect(service.createContainer).not.toHaveBeenCalled();
   });
 });
