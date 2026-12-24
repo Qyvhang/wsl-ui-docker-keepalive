@@ -34,8 +34,8 @@ import {
   parseFindings,
   parseMarker,
   parseNameStatus,
+  partitionCarried,
   renderMarker,
-  uncarriedFindings,
 } from "./ai-review-lib.mjs";
 
 const {
@@ -334,17 +334,33 @@ if (!review.trim()) fail("AI response contained no review text");
 
 // Never let a new comment lose an earlier finding: anything this review does not
 // mention by title is repeated here, verbatim, regardless of what the model says.
-const leftovers = uncarriedFindings(previousFindings, review);
-const carriedBlock = leftovers.length
+// A finding the model did not mention is kept, but how it is kept depends on
+// whether this increment could have fixed it: text verbatim when the files it cites
+// were not touched (the reviewer never saw that code), and a one-line re-reviewed
+// note when they were (repeating it would advertise an already-fixed issue).
+const touchedPaths = [...new Set([...entries.map((entry) => entry.path), ...carriedPaths])];
+const { carry, reReviewed } = partitionCarried(previousFindings, review, touchedPaths);
+const carriedBlock = carry.length || reReviewed.length
   ? [
-      "### Carried forward from earlier reviews",
+      "## Carried forward from earlier reviews",
       "",
-      "These findings were not addressed by this round's review. They stay open until",
-      "the code shows otherwise; the comment is updated in place, so without this",
-      "section an unfixed bug would vanish from the PR on the next push.",
-      "",
-      leftovers.map((finding) => finding.text).join("\n\n"),
-    ].join("\n")
+      "The comment is updated in place, so without this section a finding the newest",
+      "round did not repeat would vanish from the PR even while still unfixed.",
+      carry.length
+        ? ["", "Not covered by this increment — kept in full:", "", carry.map((finding) => finding.text).join("\n\n")].join("\n")
+        : "",
+      reReviewed.length
+        ? [
+            "",
+            "The files these cite changed in this increment, so they were re-reviewed",
+            "rather than repeated; re-open one if the change did not address it:",
+            "",
+            reReviewed.map((finding) => `- ${finding.title}`).join("\n"),
+          ].join("\n")
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
   : "";
 
 const coverageNotice = unread.length

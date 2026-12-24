@@ -444,3 +444,15 @@ Two follow-ups fell out of testing this against the live comment, and both are w
 
 - **A finding heading the parser does not recognise is a finding that never carries forward.** The bot writes `**P3 — title** (`path:line`)` as well as `**P2 — title** — path:line`; a heading pattern anchored on the em-dash form parsed the live comment as having no findings at all. The pattern now ignores anything after the closing bold markers, and the test uses both real shapes verbatim.
 - **My own redaction guard was the next gap.** Excluding `-e-NAME=…` (a value starting with `-`) was wrong: pflag takes everything after the shorthand letter as the value, so that is still `-e` with `NAME=…`. The guard is gone, `-e-PROFILE_PASSWORD=…` is masked, and the test records why `-env-file=secrets.env` stays unmasked — it is parsed as `-e` with the value `nv-file=secrets.env`, and `nv-file` is not a credential name.
+
+
+## 22. The carry-forward could not carry (2026-12-24)
+
+The rewritten bot reviewed its own rewrite and found the defect in it: **`parseFindings` selected a single `## Findings` section**, while the script appends the carried block *after* the model's last section (`## 建议`). `body.split(/\n(?=##\s)/)` does not break at `### `, so the carried findings stayed inside the 建议 block and were never parsed — a finding the model failed to repeat survived exactly one round and then disappeared, which is the failure §21 was written to prevent, delayed by a round. Measured against the live comment: the section-scanning parser read **0** findings from it, the whole-body scan reads **3**.
+
+Two changes, each with its own test:
+
+- `parseFindings` scans the whole comment for finding headings and de-duplicates by title, keeping the fullest copy — so a finding present in both the current and the carried section is listed once, with its detail rather than the restatement. The carried block is emitted as a `## ` heading, not `### `.
+- `partitionCarried` splits the unmatched prior findings by whether this increment could have addressed them. Where the files a finding cites **changed** in this push, the reviewer saw the new code, so it is listed in one line as re-reviewed rather than reprinted: repeating a fixed issue is what made these threads look permanent. Where the cited files **did not** change, that code was never shown, so the finding is carried in full. A finding with no citation is carried — nothing proves it was looked at.
+
+Twenty-one tooling tests pass (`scripts/ai-review.test.mjs`), 879 vitest tests in total, `tsc --noEmit` clean.

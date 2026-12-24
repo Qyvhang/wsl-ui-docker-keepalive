@@ -5,6 +5,7 @@ import {
   parseFindings,
   parseMarker,
   parseNameStatus,
+  partitionCarried,
   renderMarker,
   uncarriedFindings,
 } from "./ai-review-lib.mjs";
@@ -132,8 +133,69 @@ describe("parseFindings", () => {
     ]);
   });
 
-  it("returns nothing for a review without findings", () => {
-    expect(parseFindings("## AI Review\n\nLGUM, no issues.")).toEqual([]);
+  it("finds a surviving finding in the carried-forward section", () => {
+    // The bot's own review caught this: a section-scanning parser stopped at the
+    // model's `## 建议` block, so a carried finding survived exactly one round —
+    // the loss the carry-forward exists to prevent, delayed rather than fixed.
+    const body = [
+      "## AI Review",
+      "",
+      "## Summary",
+      "Nothing new this round.",
+      "",
+      "## 建议",
+      "Ship it.",
+      "",
+      "## Carried forward from earlier reviews",
+      "",
+      "**P1 — Reader leaks a child process** (`src-tauri/src/docker.rs:3470`)",
+      "The completion thread waits on a follow stream that never ends.",
+    ].join("\n");
+    const titles = parseFindings(body).map((finding) => finding.title);
+    expect(titles).toEqual(["Reader leaks a child process"]);
+  });
+
+  it("lists a finding once when it appears in both sections, keeping the fuller text", () => {
+    const body = [
+      "## Findings",
+      "",
+      "**P2 — Ports shift on delete** (`src/components/DockerPage.tsx:524`)",
+      "Short restatement.",
+      "",
+      "## Carried forward from earlier reviews",
+      "",
+      "**P2 — Ports shift on delete** (`src/components/DockerPage.tsx:524`)",
+      "The original detail, which is considerably longer and more useful.",
+    ].join("\n");
+    const findings = parseFindings(body);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].text).toContain("considerably longer");
+  });
+});
+
+describe("partitionCarried", () => {
+  const prior = [
+    { title: "Unfixed ports", text: "cites `src/components/DockerPage.tsx`" },
+    { title: "Silent stream leak", text: "cites `src-tauri/src/docker.rs`" },
+    { title: "Orphan note", text: "cites nothing here" },
+  ];
+
+  it("repeats in full only what this increment could not have addressed", () => {
+    const review = "## Findings\n\nNothing new in this increment.";
+    const { carry, reReviewed } = partitionCarried(prior, review, ["src/components/DockerPage.tsx"]);
+    // Ports were touched → re-reviewed, not repeated; the untouched docker.rs finding
+    // was never mentioned → carried in full, as is anything with no citation.
+    expect(carry.map((finding) => finding.title)).toEqual([
+      "Silent stream leak",
+      "Orphan note",
+    ]);
+    expect(reReviewed.map((finding) => finding.title)).toEqual(["Unfixed ports"]);
+  });
+});
+
+describe("parseFindings without findings", () => {
+  it("returns nothing for a review that raised none", () => {
+    expect(parseFindings("## AI Review\n\nLGTM, no issues.")).toEqual([]);
     expect(parseFindings("")).toEqual([]);
   });
 });

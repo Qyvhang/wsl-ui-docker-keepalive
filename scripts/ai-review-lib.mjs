@@ -100,16 +100,20 @@ export function allocate(files, budget, chunkSize = 8000) {
 const FINDING_START = /^\s*(?:[-*]\s*)?\*\*\s*P[123]\b[^—–\n]*[—–]+\s*(.+?)\s*\*\*.*$/;
 
 /**
- * Pull the previous review's findings out of its comment body, so an incremental
- * review can carry them forward instead of replacing them. A finding runs from its
- * heading to the next heading or the end of the findings section.
+ * Pull every finding out of a review comment, so an incremental review can carry
+ * the earlier ones forward.
+ *
+ * The whole body is scanned rather than one `## Findings` section: the carried
+ * block is appended *after* the model's own sections, and a section-based scan
+ * would miss it — a finding would survive exactly one round, which is the failure
+ * this exists to prevent. Headings are deduplicated by title because a carried
+ * finding appears in both the previous and the current section.
  */
 export function parseFindings(body) {
   if (!body) return [];
-  const section = body.split(/\n(?=##\s)/).find((block) => /^##\s*(Findings|问题)/i.test(block));
-  const text = section ?? body;
   const findings = [];
-  const lines = text.split("\n");
+  const seen = new Map();
+  const lines = body.split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const match = lines[i].match(FINDING_START);
     if (!match) continue;
@@ -117,20 +121,52 @@ export function parseFindings(body) {
     const collected = [lines[i]];
     let j = i + 1;
     for (; j < lines.length; j += 1) {
-      if (FINDING_START.test(lines[j]) || /^#{1,4}\s/.test(lines[j]) || /^<details/.test(lines[j])) break;
+      if (FINDING_START.test(lines[j]) || /^#{1,6}\s/.test(lines[j]) || /^<details/.test(lines[j])) break;
       collected.push(lines[j]);
     }
     i = j - 1;
-    findings.push({ title, text: collected.join("\n").trim() });
+    const text = collected.join("\n").trim();
+    const key = title.toLowerCase();
+    const previous = seen.get(key);
+    if (previous === undefined) {
+      seen.set(key, findings.length);
+      findings.push({ title, text });
+    } else if (text.length > findings[previous].text.length) {
+      // Keep the fullest copy: the carried version carries the original detail,
+      // the model's restatement is often shorter.
+      findings[previous] = { title, text };
+    }
   }
   return findings;
 }
 
 /**
- * Which earlier findings this review does not appear to address. Matching is on a
- * fragment of the title, because the model paraphrases; the result only drives a
- * summary line — the full text of every earlier finding is always kept in the
- * comment, so a missed match cannot lose a bug.
+ * Split the findings the current review did not mention into the two cases that
+ * deserve different treatment.
+ *
+ * A finding whose cited files were **not** touched by this increment cannot have
+ * been looked at, so its text is carried forward verbatim — dropping it would erase
+ * an unfixed bug. A finding whose cited files *were* touched was re-shown to the
+ * reviewer with the new code; repeating it in full would advertise an already-fixed
+ * issue, so it is listed in one line as re-reviewed instead. Both lists are emitted,
+ * so neither case can silently disappear.
+ */
+export function partitionCarried(prior, newReview, changedPaths) {
+  const touched = new Set(changedPaths ?? []);
+  const carry = [];
+  const reReviewed = [];
+  for (const finding of uncarriedFindings(prior, newReview)) {
+    const citations = citedPaths(finding.text);
+    (citations.some((path) => touched.has(path)) ? reReviewed : carry).push(finding);
+  }
+  return { carry, reReviewed };
+}
+
+/**
+ * Which earlier findings the current review does not appear to address, matched on a
+ * fragment of the title because the model paraphrases. Matching only decides which
+ * section a finding is listed under: the text of every unmatched finding is still
+ * written into the comment, so a missed match cannot lose a bug.
  */
 export function uncarriedFindings(prior, newReview) {
   const haystack = newReview.toLowerCase();
