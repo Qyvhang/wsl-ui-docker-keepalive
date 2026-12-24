@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
-      "mirrors": "Registry mirrors",
-      "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+    "mode": {
+      "form": "表單",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "映像加速位置",
+      "insecure": "不安全仓库",
+      "dns": "DNS 伺服器",
+      "logDriver": "記錄驅動",
+      "logMaxSize": "單一記錄上限",
+      "logMaxFile": "保留記錄檔案數",
+      "liveRestore": "live-restore",
+      "dataRoot": "資料目錄"
+    },
+    "option": {
+      "unset": "未設定",
+      "on": "開啟",
+      "off": "關閉"
+    },
+    "addEntry": "新增",
+    "otherKeys": "另有 {{count}} 項設定維持原樣：{{keys}}",
+    "invalidJson": "這個檔案不是合法 JSON，請在 JSON 檢視中修正後再用表單編輯。"
   },
   "disk": {
     "title": "Disk usage",

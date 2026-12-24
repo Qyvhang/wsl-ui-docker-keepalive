@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
-      "mirrors": "Registry mirrors",
-      "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+    "mode": {
+      "form": "フォーム",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "レジストリミラー",
+      "insecure": "安全でないレジストリ",
+      "dns": "DNSサーバー",
+      "logDriver": "ログドライバー",
+      "logMaxSize": "ログ最大サイズ",
+      "logMaxFile": "保持するログ数",
+      "liveRestore": "live-restore",
+      "dataRoot": "データ領域"
+    },
+    "option": {
+      "unset": "設定なし",
+      "on": "オン",
+      "off": "オフ"
+    },
+    "addEntry": "追加",
+    "otherKeys": "ほか {{count}} 件の設定はそのまま保持されます: {{keys}}",
+    "invalidJson": "このファイルは有効な JSON ではありません。JSONビューで修正してください。"
   },
   "disk": {
     "title": "Disk usage",

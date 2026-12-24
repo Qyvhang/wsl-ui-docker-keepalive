@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
-      "mirrors": "Registry mirrors",
-      "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+    "mode": {
+      "form": "양식",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "레지스트리 미러",
+      "insecure": "안전하지 않은 레지스트리",
+      "dns": "DNS 서버",
+      "logDriver": "로그 드라이버",
+      "logMaxSize": "최대 로그 크기",
+      "logMaxFile": "보관할 로그 파일",
+      "liveRestore": "live-restore",
+      "dataRoot": "데이터 루트"
+    },
+    "option": {
+      "unset": "설정 안 함",
+      "on": "켬",
+      "off": "끔"
+    },
+    "addEntry": "추가",
+    "otherKeys": "다른 설정 {{count}}개는 그대로 유지됩니다: {{keys}}",
+    "invalidJson": "이 파일은 유효한 JSON이 아닙니다. JSON 뷰에서 수정하세요."
   },
   "disk": {
     "title": "Disk usage",

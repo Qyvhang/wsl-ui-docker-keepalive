@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
-      "mirrors": "Registry mirrors",
-      "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+    "mode": {
+      "form": "Formular",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "Registry-Spiegel",
+      "insecure": "Unsichere Registries",
+      "dns": "DNS-Server",
+      "logDriver": "Protokolltreiber",
+      "logMaxSize": "Max. Protokollgröße",
+      "logMaxFile": "Behaltene Protokolldateien",
+      "liveRestore": "Live restore",
+      "dataRoot": "Datenverzeichnis"
+    },
+    "option": {
+      "unset": "Nicht gesetzt",
+      "on": "Ein",
+      "off": "Aus"
+    },
+    "addEntry": "Hinzufügen",
+    "otherKeys": "{{count}} weitere Einstellung bleibt unverändert: {{keys}}",
+    "invalidJson": "Diese Datei ist kein gültiges JSON. Korrigieren Sie sie in der JSON-Ansicht."
   },
   "disk": {
     "title": "Disk usage",

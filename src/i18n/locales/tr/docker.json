@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
-      "mirrors": "Registry mirrors",
-      "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+    "mode": {
+      "form": "Form",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "Depo aynaları",
+      "insecure": "Güvensiz depolar",
+      "dns": "DNS sunucuları",
+      "logDriver": "Günlük sürücüsü",
+      "logMaxSize": "En büyük günlük boyutu",
+      "logMaxFile": "Tutulan günlük dosyaları",
+      "liveRestore": "live-restore",
+      "dataRoot": "Veri kökü"
+    },
+    "option": {
+      "unset": "Ayarlanmadı",
+      "on": "Açık",
+      "off": "Kapalı"
+    },
+    "addEntry": "Ekle",
+    "otherKeys": "{{count}} diğer ayar olduğu gibi korunuyor: {{keys}}",
+    "invalidJson": "Bu geçerli bir JSON değil. JSON görünümünde düzeltin."
   },
   "disk": {
     "title": "Disk usage",

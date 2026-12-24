@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
-      "mirrors": "Registry mirrors",
-      "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+    "mode": {
+      "form": "نموذج",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "مرايا المستودع",
+      "insecure": "المستودعات غير الآمنة",
+      "dns": "خوادم DNS",
+      "logDriver": "برنامج تشغيل السجل",
+      "logMaxSize": "الحد الأقصى لحجم السجل",
+      "logMaxFile": "ملفات السجل المحفوظة",
+      "liveRestore": "live-restore",
+      "dataRoot": "جذر البيانات"
+    },
+    "option": {
+      "unset": "غير مُعيَّن",
+      "on": "تشغيل",
+      "off": "إيقاف"
+    },
+    "addEntry": "إضافة",
+    "otherKeys": "تبقى {{count}} إعدادات أخرى كما هي: {{keys}}",
+    "invalidJson": "هذا الملف ليس JSON صالحًا. أصلحه في عرض JSON."
   },
   "disk": {
     "title": "Disk usage",

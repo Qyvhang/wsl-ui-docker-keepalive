@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
+    "mode": {
+      "form": "Form",
+      "json": "JSON"
+    },
+    "field": {
       "mirrors": "Registry mirrors",
       "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+      "dns": "DNS servers",
+      "logDriver": "Log driver",
+      "logMaxSize": "Max log size",
+      "logMaxFile": "Log files kept",
+      "liveRestore": "Live restore",
+      "dataRoot": "Data root"
+    },
+    "option": {
+      "unset": "Not set",
+      "on": "On",
+      "off": "Off"
+    },
+    "addEntry": "Add",
+    "otherKeys": "{{count}} other setting(s) kept exactly as written: {{keys}}",
+    "invalidJson": "This file is not valid JSON. Fix it in the JSON view to edit it as a form."
   },
   "disk": {
     "title": "Disk usage",

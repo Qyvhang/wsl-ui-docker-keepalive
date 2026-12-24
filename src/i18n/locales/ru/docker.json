@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
-      "mirrors": "Registry mirrors",
-      "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+    "mode": {
+      "form": "Форма",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "Зеркала реестра",
+      "insecure": "Небезопасные реестры",
+      "dns": "DNS-серверы",
+      "logDriver": "Драйвер журналов",
+      "logMaxSize": "Макс. размер журнала",
+      "logMaxFile": "Хранимые файлы журналов",
+      "liveRestore": "live-restore",
+      "dataRoot": "Корень данных"
+    },
+    "option": {
+      "unset": "Не задано",
+      "on": "Вкл",
+      "off": "Выкл"
+    },
+    "addEntry": "Добавить",
+    "otherKeys": "Ещё настроек сохранено как есть ({{count}}): {{keys}}",
+    "invalidJson": "Этот файл не является допустимым JSON. Исправьте его в представлении JSON."
   },
   "disk": {
     "title": "Disk usage",

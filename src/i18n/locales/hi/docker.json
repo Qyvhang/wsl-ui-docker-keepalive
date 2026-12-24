@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
-      "mirrors": "Registry mirrors",
-      "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+    "mode": {
+      "form": "फ़ॉर्म",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "रजिस्ट्री मिरर",
+      "insecure": "असुरक्षित रजिस्ट्री",
+      "dns": "DNS सर्वर",
+      "logDriver": "लॉग ड्राइवर",
+      "logMaxSize": "अधिकतम लॉग आकार",
+      "logMaxFile": "रखे गए लॉग फ़ाइलें",
+      "liveRestore": "लाइव रिस्टोर",
+      "dataRoot": "डेटा रूट"
+    },
+    "option": {
+      "unset": "निर्धारित नहीं",
+      "on": "चालू",
+      "off": "बंद"
+    },
+    "addEntry": "जोड़ें",
+    "otherKeys": "{{count}} अन्य सेटिंग जैसी हैं वैसी रखी गईं: {{keys}}",
+    "invalidJson": "यह फ़ाइल मान्य JSON नहीं है। फ़ॉर्म में संपादित करने के लिए JSON दृश्य में इसे ठीक करें।"
   },
   "disk": {
     "title": "Disk usage",

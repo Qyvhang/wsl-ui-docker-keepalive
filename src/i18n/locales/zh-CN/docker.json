@@ -303,12 +303,28 @@
     "login": "登录",
     "loggingIn": "登录中…",
     "loginOk": "登录成功。",
-    "preset": {
-      "mirrors": "镜像加速",
-      "insecure": "不安全的仓库",
-      "log": "日志轮转",
-      "liveRestore": "live-restore"
-    }
+    "mode": {
+      "form": "表单",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "镜像加速地址",
+      "insecure": "不安全仓库",
+      "dns": "DNS 服务器",
+      "logDriver": "日志驱动",
+      "logMaxSize": "单个日志上限",
+      "logMaxFile": "保留日志文件数",
+      "liveRestore": "live-restore",
+      "dataRoot": "数据目录"
+    },
+    "option": {
+      "unset": "未设置",
+      "on": "开启",
+      "off": "关闭"
+    },
+    "addEntry": "添加",
+    "otherKeys": "另有 {{count}} 项设置按原样保留：{{keys}}",
+    "invalidJson": "这个文件不是合法 JSON，请在 JSON 视图中修正后再用表单编辑。"
   },
   "disk": {
     "title": "磁盘占用",

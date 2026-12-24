@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { dockerService } from "../services/dockerService";
 import { DockerEnginePanel } from "./DockerEnginePanel";
 
@@ -33,9 +33,53 @@ async function flush() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** Switch to the JSON view, where the document text is visible verbatim. */
 async function editor(): Promise<HTMLTextAreaElement> {
+  fireEvent.click(await screen.findByTestId("docker-engine-mode-json"));
   return (await screen.findByTestId("docker-engine-config-editor")) as HTMLTextAreaElement;
 }
+
+describe("DockerEnginePanel form view", () => {
+  beforeEach(() => {
+    vi.mocked(dockerService.engineConfigGet).mockReset();
+    vi.mocked(dockerService.engineConfigSave).mockReset();
+  });
+
+  // The complaint this replaces: one click rewrote the whole document, so a working
+  // configuration had to be typed again.
+  it("keeps every setting the form does not model when another field is edited", async () => {
+    vi.mocked(dockerService.engineConfigGet).mockResolvedValue(
+      '{"registry-mirrors":["https://mirror.example.cn"],"iptables":false,"live-restore":true}\n',
+    );
+    vi.mocked(dockerService.engineConfigSave).mockResolvedValue(undefined);
+
+    render(<DockerEnginePanel distro="Ubuntu" containers={[]} busy={false} />);
+
+    // The existing mirror is shown, not blanked.
+    expect(await screen.findByDisplayValue("https://mirror.example.cn")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Data root"), { target: { value: "/mnt/docker" } });
+    fireEvent.click(screen.getByTestId("docker-engine-config-save"));
+
+    await waitFor(() => expect(dockerService.engineConfigSave).toHaveBeenCalledTimes(1));
+    const written = vi.mocked(dockerService.engineConfigSave).mock.calls[0][1];
+    expect(JSON.parse(written)).toEqual({
+      "registry-mirrors": ["https://mirror.example.cn"],
+      iptables: false,
+      "live-restore": true,
+      "data-root": "/mnt/docker",
+    });
+  });
+
+  it("falls back to the JSON view when the file is not valid JSON", async () => {
+    // Previously the preset button quietly did nothing, which read as a broken UI.
+    vi.mocked(dockerService.engineConfigGet).mockResolvedValue("{ mirrors: ");
+    render(<DockerEnginePanel distro="Ubuntu" containers={[]} busy={false} />);
+
+    expect(await screen.findByText(/not valid JSON/)).toBeInTheDocument();
+    expect(screen.getByTestId("docker-engine-config-editor")).toBeInTheDocument();
+  });
+});
 
 describe("DockerEnginePanel distribution switch", () => {
   beforeEach(() => {

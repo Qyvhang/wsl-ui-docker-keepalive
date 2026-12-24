@@ -303,12 +303,28 @@
     "login": "Log in",
     "loggingIn": "Signing in…",
     "loginOk": "Login succeeded.",
-    "preset": {
-      "mirrors": "Registry mirrors",
-      "insecure": "Insecure registries",
-      "log": "Log rotation",
-      "liveRestore": "Live restore"
-    }
+    "mode": {
+      "form": "Modulo",
+      "json": "JSON"
+    },
+    "field": {
+      "mirrors": "Mirror di registry",
+      "insecure": "Registry insicure",
+      "dns": "Server DNS",
+      "logDriver": "Driver di log",
+      "logMaxSize": "Dimensione max log",
+      "logMaxFile": "File di log conservati",
+      "liveRestore": "Live restore",
+      "dataRoot": "Radice dei dati"
+    },
+    "option": {
+      "unset": "Non impostato",
+      "on": "Attivo",
+      "off": "Disattivo"
+    },
+    "addEntry": "Aggiungi",
+    "otherKeys": "{{count}} altre impostazioni conservate così: {{keys}}",
+    "invalidJson": "Questo file non è JSON valido. Correggilo nella vista JSON."
   },
   "disk": {
     "title": "Disk usage",

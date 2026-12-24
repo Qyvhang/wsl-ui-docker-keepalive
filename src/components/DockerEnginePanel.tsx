@@ -14,47 +14,284 @@ import { useDockerStore } from "../store/dockerStore";
 import { useNotificationStore } from "../store/notificationStore";
 import { Button, IconButton } from "./ui/Button";
 import { Modal } from "./ui/Modal";
-import { Checkbox, Input } from "./ui/Input";
+import { Checkbox, Input, Select } from "./ui/Input";
 import { LoadingSpinner } from "./ui/States";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { CloseIcon, RefreshIcon, WarningIcon } from "./icons";
+import {
+  appendList,
+  parseDaemonConfig,
+  serializeDaemonConfig,
+} from "./daemonFields";
+import { CloseIcon, RefreshIcon, TrashIcon, WarningIcon } from "./icons";
 
-type Preset = "mirrors" | "insecure" | "log" | "liveRestore";
+/** One editable list inside daemon.json, with add/remove per entry. */
+function StringListField({
+  name,
+  label,
+  values,
+  placeholder,
+  onChange,
+  addLabel,
+  removeLabel,
+  disabled,
+}: {
+  name: string;
+  label: string;
+  values: string[];
+  placeholder: string;
+  onChange: (next: string[]) => void;
+  addLabel: string;
+  removeLabel: string;
+  disabled: boolean;
+}) {
+  const [draft, setDraft] = useState("");
+  return (
+    <div className="space-y-1.5" data-testid={`docker-daemon-list-${name}`}>
+      <p className="text-[11px] font-mono uppercase tracking-wider text-theme-text-muted">{label}</p>
+      {values.map((value, index) => (
+        <div key={`${value}-${index}`} className="flex items-center gap-2">
+          <Input
+            size="sm"
+            className="flex-1"
+            value={value}
+            disabled={disabled}
+            onChange={(event) =>
+              onChange(values.map((item, i) => (i === index ? event.target.value : item)))
+            }
+          />
+          <IconButton
+            icon={<TrashIcon size="sm" />}
+            label={removeLabel}
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={() => onChange(values.filter((_, i) => i !== index))}
+          />
+        </div>
+      ))}
+      <div className="flex items-center gap-2">
+        <Input
+          size="sm"
+          className="flex-1"
+          value={draft}
+          placeholder={placeholder}
+          disabled={disabled}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={disabled || !draft.trim()}
+          onClick={() => {
+            onChange(appendList(values, draft));
+            setDraft("");
+          }}
+        >
+          {addLabel}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
-const PRESETS: Preset[] = ["mirrors", "insecure", "log", "liveRestore"];
+/**
+ * daemon.json editor. The form is the default because the raw textarea made a
+ * ordinary edit dangerous: applying a preset re-serialised the whole file and
+ * overwrote working values with placeholders. Anything the form does not model is
+ * preserved verbatim by `serializeDaemonConfig` and stays editable in the JSON view.
+ */
+function EngineConfigEditor({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation("docker");
+  const [mode, setMode] = useState<"form" | "json">("form");
+  const [model, setModel] = useState(() => parseDaemonConfig(value));
+  const [text, setText] = useState(value);
+  const [notice, setNotice] = useState<string | null>(null);
 
-export function applyDaemonPreset(content: string, preset: Preset): string {
-  let value: Record<string, unknown> = {};
-  const trimmed = content.trim();
-  if (trimmed) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        value = parsed as Record<string, unknown>;
-      } else {
-        return content;
-      }
-    } catch {
-      // Not JSON yet: leave the text alone rather than dropping what the user typed.
-      return content;
-    }
+  // An external change (a reload, or the distro switch that re-keys this panel) wins
+  // over local state; changes this component made itself are already in sync.
+  useEffect(() => {
+    if (value === text) return;
+    setText(value);
+    const parsed = parseDaemonConfig(value);
+    setModel(parsed);
+    if (parsed.error) setMode("json");
+  }, [value, text]);
+
+  const commit = (next: typeof model) => {
+    setModel(next);
+    const serialized = serializeDaemonConfig(next);
+    setText(serialized);
+    setNotice(null);
+    onChange(serialized);
+  };
+
+  const patch = (fields: Partial<typeof model.fields>) =>
+    commit({ ...model, fields: { ...model.fields, ...fields } });
+
+  const otherKeys = [...Object.keys(model.other), ...model.preserved].filter(
+    (key) => !model.knownPresent.includes(key) || model.preserved.includes(key),
+  );
+
+  if (model.error) {
+    return (
+      <div className="space-y-2">
+        <p className="rounded-md border border-theme-status-warning/40 bg-theme-status-warning/10 px-3 py-2 text-xs text-theme-text-secondary">
+          {t("engineConfig.invalidJson")}
+        </p>
+        <textarea
+          className="min-h-[30vh] w-full resize-y rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] leading-relaxed text-theme-text-secondary focus:outline-none focus:border-theme-border-accent"
+          spellCheck={false}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+          data-testid="docker-engine-config-editor"
+        />
+      </div>
+    );
   }
-  switch (preset) {
-    case "mirrors":
-      value["registry-mirrors"] = ["https://mirror.example.com"];
-      break;
-    case "insecure":
-      value["insecure-registries"] = ["my-registry:5000"];
-      break;
-    case "log":
-      value["log-driver"] = "json-file";
-      value["log-opts"] = { "max-size": "10m", "max-file": "3" };
-      break;
-    case "liveRestore":
-      value["live-restore"] = true;
-      break;
-  }
-  return `${JSON.stringify(value, null, 2)}\n`;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-1">
+        {(["form", "json"] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => {
+              setMode(option);
+              setNotice(null);
+            }}
+            className={`rounded-md px-2.5 py-1 text-xs ${
+              mode === option
+                ? "bg-theme-bg-tertiary text-theme-text-primary"
+                : "text-theme-text-muted hover:text-theme-text-secondary"
+            }`}
+            data-testid={`docker-engine-mode-${option}`}
+          >
+            {t(`engineConfig.mode.${option}`)}
+          </button>
+        ))}
+        {otherKeys.length > 0 && (
+          <span className="ml-auto text-[11px] text-theme-text-muted">
+            {t("engineConfig.otherKeys", { count: otherKeys.length, keys: otherKeys.join(", ") })}
+          </span>
+        )}
+      </div>
+
+      {notice && (
+        <p className="text-[11px] text-theme-text-muted" role="status" data-testid="docker-engine-preset-notice">
+          {notice}
+        </p>
+      )}
+
+      {mode === "json" ? (
+        <textarea
+          className="min-h-[30vh] w-full resize-y rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] leading-relaxed text-theme-text-secondary focus:outline-none focus:border-theme-border-accent"
+          spellCheck={false}
+          value={text}
+          disabled={disabled}
+          onChange={(event) => {
+            setText(event.target.value);
+            onChange(event.target.value);
+          }}
+          data-testid="docker-engine-config-editor"
+        />
+      ) : (
+        <div className="space-y-4">
+          <StringListField
+            name="mirrors"
+            label={t("engineConfig.field.mirrors")}
+
+            values={model.fields.registryMirrors}
+            placeholder="https://…"
+            disabled={disabled}
+            addLabel={t("engineConfig.addEntry")}
+            removeLabel={t("create.removeRow")}
+            onChange={(registryMirrors) => patch({ registryMirrors })}
+          />
+          <StringListField
+            name="insecure"
+            label={t("engineConfig.field.insecure")}
+
+            values={model.fields.insecureRegistries}
+            placeholder="registry:5000"
+            disabled={disabled}
+            addLabel={t("engineConfig.addEntry")}
+            removeLabel={t("create.removeRow")}
+            onChange={(insecureRegistries) => patch({ insecureRegistries })}
+          />
+          <StringListField
+            name="dns"
+            label={t("engineConfig.field.dns")}
+
+            values={model.fields.dns}
+            placeholder="223.5.5.5"
+            disabled={disabled}
+            addLabel={t("engineConfig.addEntry")}
+            removeLabel={t("create.removeRow")}
+            onChange={(dns) => patch({ dns })}
+          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              size="sm"
+              label={t("engineConfig.field.logDriver")}
+              value={model.fields.logDriver}
+              disabled={disabled}
+              placeholder="json-file"
+              onChange={(event) => patch({ logDriver: event.target.value })}
+            />
+            <Select
+              size="sm"
+              label={t("engineConfig.field.liveRestore")}
+              value={model.fields.liveRestore}
+              disabled={disabled}
+              onChange={(event) =>
+                patch({ liveRestore: event.target.value as "unset" | "on" | "off" })
+              }
+              options={[
+                { value: "unset", label: t("engineConfig.option.unset") },
+                { value: "on", label: t("engineConfig.option.on") },
+                { value: "off", label: t("engineConfig.option.off") },
+              ]}
+            />
+            <Input
+              size="sm"
+              label={t("engineConfig.field.logMaxSize")}
+              value={model.fields.logMaxSize}
+              disabled={disabled}
+              placeholder="10m"
+              onChange={(event) => patch({ logMaxSize: event.target.value })}
+            />
+            <Input
+              size="sm"
+              label={t("engineConfig.field.logMaxFile")}
+              value={model.fields.logMaxFile}
+              disabled={disabled}
+              placeholder="3"
+              onChange={(event) => patch({ logMaxFile: event.target.value })}
+            />
+            <Input
+              size="sm"
+              className="sm:col-span-2"
+              label={t("engineConfig.field.dataRoot")}
+              value={model.fields.dataRoot}
+              disabled={disabled}
+              placeholder="/var/lib/docker"
+              onChange={(event) => patch({ dataRoot: event.target.value })}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function DockerEnginePanel({
@@ -255,31 +492,13 @@ export function DockerEnginePanel({
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap gap-2">
-              {PRESETS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className="rounded-md border border-theme-border-primary px-2 py-1 text-xs text-theme-text-muted hover:text-theme-text-secondary"
-                  onClick={() => {
-                    setConfig((current) => applyDaemonPreset(current, preset));
-                    setSaved(false);
-                  }}
-                  data-testid={`docker-engine-preset-${preset}`}
-                >
-                  + {t(`engineConfig.preset.${preset}`)}
-                </button>
-              ))}
-            </div>
-            <textarea
-              className="min-h-[30vh] w-full resize-y rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] leading-relaxed text-theme-text-secondary focus:outline-none focus:border-theme-border-accent"
-              spellCheck={false}
+            <EngineConfigEditor
               value={config}
-              onChange={(event) => {
-                setConfig(event.target.value);
+              disabled={saving || busy}
+              onChange={(next) => {
+                setConfig(next);
                 setSaved(false);
               }}
-              data-testid="docker-engine-config-editor"
             />
             {hasDataRoot && (
               <p className="rounded-md border border-theme-status-warning/40 bg-theme-status-warning/10 px-3 py-2 text-xs text-theme-text-secondary">
