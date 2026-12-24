@@ -31,6 +31,8 @@ import type {
   StatsEvent,
 } from "../types/docker";
 import { dockerService, normalizeDockerError } from "../services/dockerService";
+import { useSettingsStore } from "../store/settingsStore";
+import { dockerRefreshIntervalMs } from "./dockerRefresh";
 import { wslService } from "../services/wslService";
 import { setupCommandsFor } from "./dockerSetup";
 import { DockerComposePanel } from "./DockerComposePanel";
@@ -1621,22 +1623,26 @@ export function DockerPage() {
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, []);
 
-  // A silent periodic refresh keeps container state and counts accurate when
-  // containers change outside the app. It skips the `loading` flag, so buttons
-  // stay enabled and no spinner flickers. Regaining focus refreshes at once;
-  // becoming visible is handled by the visibility effect above, which refreshes
-  // the distro list first. Ticks are faster while containers are running
-  // (their state is what users watch) and slower when the engine is idle.
-  // Only scheduled while the selected distro is running — a refresh against a
-  // stopped distro would either start it or surface a pointless "not running"
-  // error.
+  // A silent periodic refresh keeps container state and counts accurate when containers
+  // change outside the app. It skips the `loading` flag, so buttons stay enabled and no
+  // spinner flickers. Regaining focus refreshes at once; becoming visible is handled by
+  // the visibility effect above, which refreshes the distro list first.
+  //
+  // The rate comes from Settings → Polling and adapts *around* it — quicker while
+  // containers are running, much slower with no engine to read — instead of carrying its
+  // own numbers that the setting could not reach. Only scheduled while the selected distro
+  // is running: a refresh against a stopped distro would either start it or surface a
+  // pointless "not running" error.
   const hasRunningContainers = containers.some((container) => container.running);
-  // With no engine to read there is nothing to watch: polling a distribution
-  // where Docker is missing or stopped would start a WSL shell every few
-  // seconds for the same answer. Coming back to the window refreshes at once
-  // (the focus handler below), so a slow poll only affects an idle window.
-  const engineUnavailable = engine !== null && !engine.available;
-  const refreshIntervalMs = engineUnavailable ? 120_000 : hasRunningContainers ? 10_000 : 30_000;
+  const dockerIntervalMs = useSettingsStore((state) => state.settings.pollingIntervals.docker);
+  const pollingEnabled = useSettingsStore((state) => state.settings.pollingEnabled);
+  const refreshIntervalMs = dockerRefreshIntervalMs({
+    baseMs: dockerIntervalMs,
+    pollingEnabled,
+    engineKnown: engine !== null,
+    engineAvailable: engine?.available ?? false,
+    hasRunningContainers,
+  });
   useEffect(() => {
     if (!distro || !distroRunning || !windowVisible) return;
     const refreshSilently = () => {
@@ -1647,10 +1653,15 @@ export function DockerPage() {
       lastSilentRefreshAt.current = now;
       void useDockerStore.getState().refresh({ silent: true });
     };
-    const timer = window.setInterval(refreshSilently, refreshIntervalMs);
+    // With automatic refresh off the timer is gone but the focus listener is not: the
+    // switch means "do not poll", not "do not update".
+    const timer =
+      refreshIntervalMs === null
+        ? null
+        : window.setInterval(refreshSilently, refreshIntervalMs);
     window.addEventListener("focus", refreshSilently);
     return () => {
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
       window.removeEventListener("focus", refreshSilently);
     };
   }, [distro, distroRunning, windowVisible, refreshIntervalMs]);

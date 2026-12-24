@@ -167,6 +167,7 @@ Every running distribution has a **Docker** button on its card. It opens a separ
 - The stack editor opens as a **form**: image, restart policy, command, port mappings, mounts, environment variables and networks for each service, plus the file's named volumes and networks. Only what you edit is rewritten, so your comments and everything the form does not list — `build`, `deploy`, `healthcheck`, `depends_on` — come back unchanged, and each service card names the fields it left alone. **YAML** beside it is the plain file editor; it is also what you get when the file does not parse, so a broken file is never edited through a view that misreads it.
 - New stacks come from built-in templates, whose published ports bind to `127.0.0.1` and whose passwords are placeholders. Reach a service from the LAN by editing the mapping deliberately, after changing the password.
 
+- The Docker window refreshes on the interval set in **Settings → Auto-Refresh** (the *Docker Window* entry). It is quicker while containers are running and much slower when the engine cannot be reached; turning Auto-Refresh off stops polling but still refreshes on focus and after anything you do in the window. Disk usage is read on its own and refreshed at half that rate — `docker system df` reads every layer — and `daemon.json` is never re-read under you, because you may be editing it.
 ### Requirements
 
 - Docker Engine installed inside the distribution. Docker Desktop counts only for distributions where its WSL integration is enabled.

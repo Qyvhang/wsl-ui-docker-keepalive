@@ -12,6 +12,8 @@ import type { DockerContainer, DockerDiskUsage, DockerError } from "../types/doc
 import { dockerService, normalizeDockerError } from "../services/dockerService";
 import { useDockerStore } from "../store/dockerStore";
 import { useNotificationStore } from "../store/notificationStore";
+import { useSettingsStore } from "../store/settingsStore";
+import { diskRefreshIntervalMs } from "./dockerRefresh";
 import { Button, IconButton } from "./ui/Button";
 import { Modal } from "./ui/Modal";
 import { Checkbox, Input, Select } from "./ui/Input";
@@ -326,19 +328,60 @@ export function DockerEnginePanel({
     void loadConfig();
   }, [distro, loadConfig]);
 
-  const loadDisk = useCallback(async () => {
-    const at = generation.current;
-    setDiskLoading(true);
-    setDiskError(null);
-    try {
-      const usage = await dockerService.systemDf(distro);
-      if (generation.current === at) setDisk(usage);
-    } catch (raw) {
-      if (generation.current === at) setDiskError(normalizeDockerError(raw));
-    } finally {
-      if (generation.current === at) setDiskLoading(false);
-    }
-  }, [distro]);
+  /**
+   * `silent` is used by the automatic refresh: showing the spinner every tick would
+   * replace the figures the user is reading with a placeholder, which is worse than a
+   * number that is a few seconds old.
+   */
+  const loadDisk = useCallback(
+    async (silent = false) => {
+      const at = generation.current;
+      if (!silent) setDiskLoading(true);
+      setDiskError(null);
+      try {
+        const usage = await dockerService.systemDf(distro);
+        if (generation.current === at) setDisk(usage);
+      } catch (raw) {
+        if (generation.current === at) setDiskError(normalizeDockerError(raw));
+      } finally {
+        if (generation.current === at && !silent) setDiskLoading(false);
+      }
+    },
+    [distro],
+  );
+
+  /**
+   * Disk usage used to be a button and nothing else: the numbers on this card came from
+   * whatever `docker system df` answered when the tab was opened, and after a container was
+   * removed or an image pulled they stayed there until someone thought to click. It now
+   * reads once as soon as the engine answers, then follows the same refresh setting as the
+   * rest of the Docker window — at half its rate, because `df` walks every layer.
+   */
+  const engineAvailable = useDockerStore((state) => state.engine?.available ?? false);
+  const dockerIntervalMs = useSettingsStore((state) => state.settings.pollingIntervals.docker);
+  const pollingEnabled = useSettingsStore((state) => state.settings.pollingEnabled);
+  const diskIntervalMs =
+    pollingEnabled && engineAvailable ? diskRefreshIntervalMs(dockerIntervalMs) : null;
+
+  useEffect(() => {
+    if (!distro || !engineAvailable) return;
+    void loadDisk(true);
+  }, [distro, engineAvailable, loadDisk]);
+
+  useEffect(() => {
+    if (!distro || !engineAvailable || diskIntervalMs === null) return;
+    const refresh = () => {
+      // A hidden Docker window costs a WSL shell for figures nobody is looking at.
+      if (document.visibilityState !== "visible") return;
+      void loadDisk(true);
+    };
+    const timer = window.setInterval(refresh, diskIntervalMs);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [distro, engineAvailable, diskIntervalMs, loadDisk]);
 
   const saveConfig = async () => {
     setSaving(true);

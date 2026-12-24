@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { dockerService } from "../services/dockerService";
+import { useDockerStore } from "../store/dockerStore";
+import { useSettingsStore } from "../store/settingsStore";
+import { DEFAULT_SETTINGS } from "../types/settings";
+import { DEFAULT_POLLING_INTERVALS } from "../types/polling";
+import type { DockerDiskUsage } from "../types/docker";
 import { DockerEnginePanel } from "./DockerEnginePanel";
 
 vi.mock("../services/dockerService", () => ({
@@ -149,6 +154,122 @@ describe("DockerEnginePanel form view", () => {
     expect(await screen.findByTestId("docker-engine-preserved")).toHaveTextContent("dns");
     expect(screen.getByTestId("docker-list-dns-draft")).toBeDisabled();
     expect(screen.getByTestId("docker-list-dns-add")).toBeDisabled();
+  });
+});
+
+describe("DockerEnginePanel disk usage", () => {
+  const usage: DockerDiskUsage = { entries: [], totalSize: 1024, totalReclaimable: 0 };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(dockerService.systemDf).mockReset();
+    vi.mocked(dockerService.engineConfigGet).mockReset();
+    useDockerStore.setState({ engine: { distro: "Ubuntu", available: true, serverVersion: "27.1.1", error: null } });
+    useSettingsStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        pollingEnabled: true,
+        pollingIntervals: { ...DEFAULT_POLLING_INTERVALS },
+      },
+    });
+  });
+
+  // RTL's `waitFor` cannot drive a faked clock, so the mount effects are flushed by hand
+  // instead: one pass of microtasks is all a resolved `systemDf` needs.
+  async function mountPanel() {
+    vi.mocked(dockerService.engineConfigGet).mockResolvedValue("{}\n");
+    vi.mocked(dockerService.systemDf).mockResolvedValue(usage);
+    render(<DockerEnginePanel distro="Ubuntu" containers={[]} busy={false} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    useDockerStore.setState({ engine: null });
+  });
+
+  // The complaint: the disk figures stayed whatever `df` said when the tab was opened,
+  // so after removing an image the card kept reporting the old size until you clicked.
+  it("reads disk usage without being asked", async () => {
+    await mountPanel();
+    expect(dockerService.systemDf).toHaveBeenCalledWith("Ubuntu");
+  });
+
+  it("refreshes disk usage on the configured cadence", async () => {
+    await mountPanel();
+    const initial = vi.mocked(dockerService.systemDf).mock.calls.length;
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+      await Promise.resolve();
+    });
+    // `df` walks every layer, so it refreshes at half the snapshot rate: not yet.
+    expect(vi.mocked(dockerService.systemDf).mock.calls.length).toBe(initial);
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+      await Promise.resolve();
+    });
+    expect(vi.mocked(dockerService.systemDf).mock.calls.length).toBe(initial + 1);
+  });
+
+  it("follows the interval the user chose", async () => {
+    useSettingsStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        pollingEnabled: true,
+        pollingIntervals: { ...DEFAULT_POLLING_INTERVALS, docker: 5_000 },
+      },
+    });
+    await mountPanel();
+    const initial = vi.mocked(dockerService.systemDf).mock.calls.length;
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+      await Promise.resolve();
+    });
+    expect(vi.mocked(dockerService.systemDf).mock.calls.length).toBe(initial + 1);
+  });
+
+  it("does not poll disk usage when auto-refresh is off", async () => {
+    useSettingsStore.setState({
+      settings: { ...DEFAULT_SETTINGS, pollingEnabled: false, pollingIntervals: { ...DEFAULT_POLLING_INTERVALS } },
+    });
+    await mountPanel();
+    const calls = vi.mocked(dockerService.systemDf).mock.calls.length;
+    await act(async () => {
+      vi.advanceTimersByTime(10 * 60_000);
+      await Promise.resolve();
+    });
+    expect(vi.mocked(dockerService.systemDf).mock.calls.length).toBe(calls);
+  });
+
+  it("leaves the engine alone when it is not answering", async () => {
+    // An unavailable engine has no layers to measure; the auto read would only add an
+    // error box to the recovery panel the user is trying to use.
+    useDockerStore.setState({ engine: { distro: "Ubuntu", available: false, serverVersion: null, error: null } });
+    await mountPanel();
+    expect(dockerService.engineConfigGet).toHaveBeenCalledWith("Ubuntu");
+    expect(dockerService.systemDf).not.toHaveBeenCalled();
+  });
+
+  it("does not flicker the loading state under automatic refresh", async () => {
+    await mountPanel();
+    const spinnersBefore = document.querySelectorAll(".animate-spin").length;
+    let pending: (value: DockerDiskUsage) => void = () => undefined;
+    vi.mocked(dockerService.systemDf).mockImplementation(
+      () => new Promise((resolve) => { pending = resolve; }),
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      await Promise.resolve();
+    });
+    // The refresh is in flight; the figures on screen stay visible rather than being
+    // replaced by a spinner.
+    expect(document.querySelectorAll(".animate-spin").length).toBe(spinnersBefore);
+    await act(async () => {
+      pending(usage);
+      await Promise.resolve();
+    });
   });
 });
 

@@ -1752,6 +1752,32 @@ The app now lists the saved definitions from the snapshot itself, so a stack app
 ## Template for New Issues
 
 ```markdown
+
+## Issue #38: Docker numbers do not change until Refresh is clicked
+
+### Symptoms
+- Container, image and volume counts update on their own, but the **disk usage** figures on the Engine tab stay at whatever they were when the tab was opened.
+- Slowing down or speeding up auto-refresh in Settings changes nothing in the Docker window.
+- After removing images or pruning, the reclaimable size still shows the old value.
+
+### Root Cause
+- `docker system df` was only ever run by the small refresh control on that card; nothing scheduled it.
+- The Docker window also had its own hard-coded cadence (10 s with containers running, 30 s idle, 120 s with no engine), so it did not read the polling settings at all.
+
+### Diagnosis
+- The Engine tab's disk card has its own refresh button; pressing it updates the figures immediately, which confirms the read works and only the scheduling was missing.
+- Settings → **Auto-Refresh** lists the intervals the app uses. The Docker window now appears there as **Docker Window**.
+
+### Solution
+The Docker window now takes its interval from Settings → Auto-Refresh (**Docker Window**), and adapts around it: about three times faster while containers are running, and much slower when the engine cannot be reached, because each tick is a WSL shell spawn. Disk usage is read as soon as the engine answers and then refreshed on that interval at half its rate. Turning Auto-Refresh off stops the polling but not the updates that come from events: regaining focus, becoming visible again, and every action the window takes itself still refresh it. `daemon.json` is deliberately *not* re-read on a timer — it is a file you may be editing, and replacing the editor's contents under the cursor is worse than a stale view.
+
+### Files Changed
+- `src/components/dockerRefresh.ts` (new): the cadence rules.
+- `src/components/DockerPage.tsx`, `src/DockerWindow.tsx`: intervals come from settings; the distro list follows the distribution interval.
+- `src/components/DockerEnginePanel.tsx`: automatic `system df` read and refresh.
+- `src/types/polling.ts`, `src-tauri/src/settings.rs`, `src-tauri/resources/default-settings.json`, `src/components/settings/PollingSettings.tsx`: the new `pollingIntervals.docker` setting.
+- `src/store/settingsStore.ts`, `src/hooks/useSettingsSync.ts`: a saved setting is broadcast so an already-open Docker window follows it.
+
 ## Issue #N: [Brief description]
 
 ### Symptoms
