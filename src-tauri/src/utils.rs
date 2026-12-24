@@ -148,10 +148,17 @@ pub fn redact_argv_for_log(args: &[&str]) -> Vec<String> {
     out
 }
 
-/// The `KEY=VALUE` part of a combined `-e=`/`--env=` argument, if that is what
-/// this argument is.
+/// The `KEY=VALUE` part of a combined env argument, in any of the three spellings
+/// the CLI accepts: `--env=K=V`, `-e=K=V` and the concatenated shorthand
+/// `-eK=V`. Anything that does not carry an assignment is not an env argument.
 fn env_assignment(arg: &str) -> Option<&str> {
-    arg.strip_prefix("--env=").or_else(|| arg.strip_prefix("-e="))
+    if let Some(rest) = arg.strip_prefix("--env=").or_else(|| arg.strip_prefix("-e=")) {
+        return Some(rest);
+    }
+    // pflag takes everything after the shorthand letter as the value, so
+    // `-eDB_PASSWORD=hunter2` is the same option — and the same secret.
+    let rest = arg.strip_prefix("-e")?;
+    (!rest.is_empty() && !rest.starts_with('-') && rest.contains('=')).then_some(rest)
 }
 
 /// Mask the sudo password in a custom action command line (GH #150).
@@ -197,23 +204,31 @@ mod tests {
 
     #[test]
     fn redact_argv_masks_combined_env_assignments_too() {
-        // `--env=KEY=VALUE` is the same option to the CLI as `--env KEY=VALUE`.
-        // The builder emits the split form today; masking must not depend on that.
+        // `--env=KEY=VALUE`, `-e=KEY=VALUE` and the concatenated `-eKEY=VALUE` are
+        // all the same option to pflag as `--env KEY=VALUE`. Masking must not
+        // depend on which spelling the argv builder happens to emit.
         let args = [
             "--env=DB_PASSWORD=hunter2",
             "-e=AUTH_TOKEN=abc",
+            "-eREGISTRY_SECRET=hunter3",
             "--env=APP_MODE=prod",
             "-e=PORT=8080",
+            "-env-file=secrets.env",
             "run",
         ];
         let redacted = redact_argv_for_log(&args);
 
         assert_eq!(redacted[0], "--env=DB_PASSWORD=***");
         assert_eq!(redacted[1], "-e=AUTH_TOKEN=***");
-        assert_eq!(redacted[2], "--env=APP_MODE=prod");
-        assert_eq!(redacted[3], "-e=PORT=8080");
-        assert!(!redacted.join(" ").contains("hunter2"));
-        assert!(!redacted.join(" ").contains("abc"));
+        assert_eq!(redacted[2], "-eREGISTRY_SECRET=***");
+        assert_eq!(redacted[3], "--env=APP_MODE=prod");
+        assert_eq!(redacted[4], "-e=PORT=8080");
+        // A different option that merely starts with the same letters is untouched.
+        assert_eq!(redacted[5], "-env-file=secrets.env");
+        let joined = redacted.join(" ");
+        assert!(!joined.contains("hunter2"));
+        assert!(!joined.contains("abc"));
+        assert!(!joined.contains("hunter3"));
     }
 
     #[test]
