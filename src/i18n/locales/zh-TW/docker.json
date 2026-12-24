@@ -108,7 +108,16 @@
     "preview": "指令預覽",
     "previewPending": "正在檢查指令……",
     "previewNote": "預覽由實際執行指令的同一程式碼產生,因此看似金鑰的值會被遮罩。",
-    "submit": "建立容器"
+    "submit": "建立容器",
+    "networkNew": "New network",
+    "networkNewBadge": "new",
+    "networkAdd": "Add",
+    "networkNewHint": "Networks that do not exist yet are created before the container starts.",
+    "imageSuggestPlaceholder": "Pick from local images…",
+    "privilegedHint": "會讓容器直接存取主機裝置與大部分核心功能。",
+    "busy": "仍有其他 Docker 操作進行中。",
+    "creating": "正在建立……",
+    "portInvalid": "請輸入不超過 65535 的整數連接埠編號。"
   },
   "tab": {
     "containers": "容器",
@@ -130,7 +139,10 @@
     "restart": "重新啟動",
     "logs": "日誌",
     "delete": "刪除",
-    "unpause": "繼續執行"
+    "unpause": "繼續執行",
+    "console": "Console",
+    "update": "Update limits",
+    "rename": "Rename"
   },
   "stats": {
     "cpu": "CPU",
@@ -157,7 +169,8 @@
     "pruneMessage": "刪除所有懸空（無標籤）映像？",
     "deleteTitle": "刪除映像",
     "deleteMessage": "確定刪除映像「{{name}}」嗎？",
-    "deleteAllTags": "刪除該映像時會一併移除它的全部標籤。"
+    "deleteAllTags": "刪除該映像時會一併移除它的全部標籤。",
+    "pull": "Pull image"
   },
   "volumes": {
     "empty": "該發行版中沒有資料磁碟區。",
@@ -165,7 +178,12 @@
     "pruneTitle": "清理未使用資料磁碟區",
     "pruneMessage": "刪除沒有被任何容器使用的資料磁碟區？",
     "deleteTitle": "刪除資料磁碟區",
-    "deleteMessage": "確定刪除資料磁碟區「{{name}}」嗎？"
+    "deleteMessage": "確定刪除資料磁碟區「{{name}}」嗎？",
+    "create": "Create volume",
+    "name": "Name",
+    "driver": "Driver",
+    "options": "Options",
+    "optionsEmpty": "No options"
   },
   "networks": {
     "empty": "該發行版中沒有網路。",
@@ -173,7 +191,15 @@
     "noContainers": "沒有連接的容器",
     "builtin": "內建網路（無法刪除）",
     "deleteTitle": "刪除網路",
-    "deleteMessage": "確定刪除網路「{{name}}」嗎？"
+    "deleteMessage": "確定刪除網路「{{name}}」嗎？",
+    "create": "Create network",
+    "name": "Name",
+    "driver": "Driver",
+    "subnet": "Subnet (CIDR)",
+    "gateway": "Gateway",
+    "ipRange": "IP range (CIDR)",
+    "attachable": "Attachable",
+    "ipv6": "IPv6"
   },
   "logs": {
     "title": "日誌 — {{name}}",
@@ -188,10 +214,33 @@
   "prune": {
     "imagesDone": "已清理懸空映像",
     "volumesDone": "已清理未使用資料磁碟區",
-    "nothing": "沒有可清理的內容。"
+    "nothing": "沒有可清理的內容。",
+    "systemDone": "System pruned"
   },
   "empty": {
     "noDistroTitle": "沒有正在執行的 WSL 發行版",
     "noDistroHint": "請先在首頁啟動一個已安裝 Docker 的發行版，然後回到這裡。"
+  },
+  "console": {
+    "failed": "Could not open the container console"
+  },
+  "update": {
+    "title": "Update limits — {{name}}",
+    "immutableNote": "Ports, environment variables and mounts cannot be changed in place. Recreate the container to change them.",
+    "restart": "Restart policy",
+    "unchanged": "Leave unchanged",
+    "memorySwap": "Memory + swap limit",
+    "submit": "Apply limits"
+  },
+  "rename": {
+    "title": "Rename container — {{name}}",
+    "submit": "Rename"
+  },
+  "pull": {
+    "image": "Image",
+    "start": "Pull",
+    "cancel": "Cancel",
+    "done": "Pull finished",
+    "waiting": "Waiting for the registry…"
   }
 }

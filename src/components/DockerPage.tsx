@@ -13,18 +13,21 @@ import { useDockerStore, type DockerTab } from "../store/dockerStore";
 import type {
   ContainerActionName,
   ContainerCreateSpec,
+  ContainerUpdateSpec,
   DockerContainer,
   DockerContainerStats,
   DockerError,
   DockerImage,
-  DockerLogs,
   DockerNetwork,
   DockerPortBinding,
   DockerVolume,
   EnvSpec,
+  LogsEvent,
   MountKind,
   MountSpec,
+  NetworkCreateSpec,
   PortSpec,
+  PullEvent,
   StatsEvent,
 } from "../types/docker";
 import { dockerService, normalizeDockerError } from "../services/dockerService";
@@ -42,16 +45,20 @@ import {
   CloseIcon,
   ContainerIcon,
   CopyIcon,
+  EditIcon,
   ErrorCircleIcon,
   ExternalLinkIcon,
   FolderIcon,
   GridIcon,
   NetworkIcon,
   PlayIcon,
+  PlusIcon,
   RefreshIcon,
   ResetIcon,
+  SettingsIcon,
   StopIcon,
   TerminalIcon,
+  TerminalWindowIcon,
   TrashIcon,
   WarningIcon,
 } from "./icons";
@@ -144,6 +151,19 @@ function patchRow<T>(rows: T[], index: number, patch: Partial<T>): T[] {
   return rows.map((row, i) => (i === index ? { ...row, ...patch } : row));
 }
 
+/**
+ * Port fields are free text until they are a whole number in range. Returning
+ * `undefined` for anything else keeps `NaN` from turning into `null` in JSON and
+ * then into "no host port" on the backend, which would silently let Docker pick
+ * a random port instead of telling the user the value was unreadable.
+ */
+function portNumber(value: string): number | undefined {
+  const text = value.trim();
+  if (text === "") return undefined;
+  const parsed = Number(text);
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535 ? parsed : Number.NaN;
+}
+
 const SECTION_LABEL =
   "text-[11px] font-mono uppercase tracking-wider text-theme-text-muted mb-2 flex items-center justify-between";
 
@@ -163,10 +183,10 @@ function CreateDialog({
   networks: DockerNetwork[];
   busy: boolean;
   onClose: () => void;
-  onSubmit: (spec: ContainerCreateSpec) => Promise<boolean>;
+  onSubmit: (spec: ContainerCreateSpec, newNetworks: string[]) => Promise<boolean>;
 }) {
   const { t } = useTranslation("docker");
-  const [image, setImage] = useState(images[0]?.repoTags[0] ?? images[0]?.id ?? "");
+  const [image, setImage] = useState("");
   const [name, setName] = useState("");
   const [restart, setRestart] = useState("unless-stopped");
   const [ports, setPorts] = useState<PortSpec[]>([]);
@@ -175,6 +195,7 @@ function CreateDialog({
   const [labels, setLabels] = useState<EnvSpec[]>([]);
   const [command, setCommand] = useState<string[]>([]);
   const [networkNames, setNetworkNames] = useState<string[]>([]);
+  const [newNetwork, setNewNetwork] = useState("");
   const [entrypoint, setEntrypoint] = useState("");
   const [workingDir, setWorkingDir] = useState("");
   const [user, setUser] = useState("");
@@ -188,8 +209,11 @@ function CreateDialog({
   const [pullAlways, setPullAlways] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [preview, setPreview] = useState("");
+  const [previewPending, setPreviewPending] = useState(true);
   const [previewError, setPreviewError] = useState<DockerError | null>(null);
   const [submitError, setSubmitError] = useState<DockerError | null>(null);
+  /** Per-row input errors (unreadable port), keyed by section + row index. */
+  const [rowErrors, setRowErrors] = useState<Record<string, string | undefined>>({});
   const [confirmPrivileged, setConfirmPrivileged] = useState(false);
 
   const spec: ContainerCreateSpec = useMemo(
@@ -198,12 +222,17 @@ function CreateDialog({
       name: name.trim(),
       restart,
       ports,
-      mounts,
-      env,
-      labels,
+      // Rows the user added but never filled must not be sent: the backend
+      // rightly rejects an empty variable name or an empty mount, which would
+      // otherwise disable the button the instant the row was added.
+      mounts: mounts.filter((row) =>
+        row.kind === "tmpfs" ? row.target.trim() !== "" : row.target.trim() !== "" || (row.source ?? "").trim() !== "",
+      ),
+      env: env.filter((row) => row.key.trim() !== ""),
+      labels: labels.filter((row) => row.key.trim() !== ""),
       networks: networkNames,
       networkAliases: [],
-      command,
+      command: command.filter((word) => word.trim() !== ""),
       entrypoint: entrypoint.trim() || null,
       workingDir: workingDir.trim() || null,
       user: user.trim() || null,
@@ -241,9 +270,23 @@ function CreateDialog({
   );
 
   // Debounced: the preview command is a pure call, but typing should not pay an
-  // IPC round trip per keystroke.
+  // IPC round trip per keystroke. The previous result is dropped *immediately*,
+  // because keeping it on screen would show a command the form no longer means —
+  // and the button's enabled state is derived from that same result.
   useEffect(() => {
     let cancelled = false;
+    setPreview("");
+    setPreviewError(null);
+    // An empty form is not an error state: asking the builder to validate a
+    // half-typed name would show "invalid container name: ''" before the user
+    // has done anything wrong.
+    if (!spec.image || !spec.name) {
+      setPreviewPending(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+    setPreviewPending(true);
     const timer = window.setTimeout(() => {
       dockerService
         .previewContainer(spec)
@@ -251,11 +294,13 @@ function CreateDialog({
           if (cancelled) return;
           setPreview(command);
           setPreviewError(null);
+          setPreviewPending(false);
         })
         .catch((raw) => {
           if (cancelled) return;
           setPreview("");
           setPreviewError(normalizeDockerError(raw));
+          setPreviewPending(false);
         });
     }, 250);
     return () => {
@@ -269,26 +314,75 @@ function CreateDialog({
       setConfirmPrivileged(true);
       return;
     }
-    const ok = await onSubmit(spec);
+    const known = new Set(networks.map((network) => network.name));
+    const missing = networkNames.filter((name) => !known.has(name));
+    setSubmitError(null);
+    const ok = await onSubmit(spec, missing);
     if (!ok) {
-      setSubmitError(useDockerStore.getState().error);
+      // The store also holds failures from background refreshes; attributing one
+      // of those to this create would be wrong, and a refusal because another
+      // action owns the lock leaves `error` untouched altogether.
+      const state = useDockerStore.getState();
+      setSubmitError(
+        state.errorOrigin === "action"
+          ? state.error
+          : { kind: "commandFailed", message: t("create.busy") },
+      );
       setConfirmPrivileged(false);
     }
-  }, [confirmPrivileged, onSubmit, privileged, spec]);
+  }, [confirmPrivileged, networks, networkNames, onSubmit, privileged, spec, t]);
 
   const toggleNetwork = (name: string) =>
     setNetworkNames((current) =>
       current.includes(name) ? current.filter((n) => n !== name) : [...current, name],
     );
 
+  const addNetworkByName = () => {
+    const candidate = newNetwork.trim();
+    if (!candidate) return;
+    setNetworkNames((names) => (names.includes(candidate) ? names : [...names, candidate]));
+    setNewNetwork("");
+  };
+
+  // A create that has already been sent must not be dismissed by an escape key or
+  // a stray click: the request is still running and the form is its only record.
+  const requestClose = useCallback(() => {
+    if (!busy) onClose();
+  }, [busy, onClose]);
+
   return (
-    <Modal isOpen onClose={onClose} size="xl" labelledBy="docker-create-title">
+    <Modal
+      isOpen
+      onClose={requestClose}
+      closeOnBackdrop={!busy}
+      size="xl"
+      labelledBy="docker-create-title"
+    >
       <div className="flex max-h-[78vh] flex-col gap-4 overflow-hidden p-5">
         <div className="flex items-center justify-between">
-          <h2 id="docker-create-title" className="text-sm font-semibold text-theme-text-primary">
-            {t("create.title")}
-          </h2>
-          <IconButton icon={<CloseIcon size="sm" />} label={t("close")} variant="ghost" size="sm" onClick={onClose} />
+          <div className="flex items-center gap-2">
+            <h2 id="docker-create-title" className="text-sm font-semibold text-theme-text-primary">
+              {t("create.title")}
+            </h2>
+            {/* Privileged lives under Advanced; collapsing it must not hide the fact
+                that the container being created would run privileged. */}
+            {privileged && !showAdvanced && (
+              <span
+                className="rounded border border-theme-status-warning/40 bg-theme-status-warning/10 px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-theme-status-warning"
+                data-testid="docker-create-privileged-badge"
+              >
+                {t("create.privileged")}
+              </span>
+            )}
+          </div>
+          <IconButton
+            icon={<CloseIcon size="sm" />}
+            label={t("close")}
+            variant="ghost"
+            size="sm"
+            onClick={requestClose}
+            disabled={busy}
+          />
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto pr-1">
@@ -349,7 +443,7 @@ function CreateDialog({
                   ? entry.repoTags.map((tag) => ({ value: tag, label: tag }))
                   : [{ value: entry.id, label: entry.id }],
               )}
-              placeholder={t("create.imageSuggestEmpty")}
+              placeholder={t("create.imageSuggestPlaceholder")}
               data-testid="docker-create-image-suggest"
             />
           </div>
@@ -376,25 +470,29 @@ function CreateDialog({
                       size="sm"
                       className="w-24"
                       label={t("create.hostPort")}
+                      inputMode="numeric"
+                      error={rowErrors[`host-${index}`]}
                       value={row.hostPort === undefined || row.hostPort === null ? "" : String(row.hostPort)}
-                      onChange={(event) =>
-                        setPorts((rows) =>
-                          patchRow(rows, index, {
-                            hostPort: event.target.value ? Number(event.target.value) : undefined,
-                          }),
-                        )
-                      }
+                      onChange={(event) => {
+                        const parsed = portNumber(event.target.value);
+                        setRowErrors((errors) => ({ ...errors, [`host-${index}`]: parsed === Number.NaN ? t("create.portInvalid") : undefined }));
+                        if (parsed === Number.NaN) return;
+                        setPorts((rows) => patchRow(rows, index, { hostPort: parsed }));
+                      }}
                     />
                     <Input
                       size="sm"
                       className="w-24"
+                      inputMode="numeric"
                       label={t("create.containerPort")}
+                      error={rowErrors[`container-${index}`]}
                       value={String(row.containerPort)}
-                      onChange={(event) =>
-                        setPorts((rows) =>
-                          patchRow(rows, index, { containerPort: Number(event.target.value) || 0 }),
-                        )
-                      }
+                      onChange={(event) => {
+                        const parsed = portNumber(event.target.value);
+                        setRowErrors((errors) => ({ ...errors, [`container-${index}`]: parsed === Number.NaN ? t("create.portInvalid") : undefined }));
+                        if (parsed === Number.NaN || parsed === undefined) return;
+                        setPorts((rows) => patchRow(rows, index, { containerPort: parsed }));
+                      }}
                     />
                     <Input
                       size="sm"
@@ -465,11 +563,18 @@ function CreateDialog({
                       className="w-28"
                       label={t("create.mountKind")}
                       value={row.kind}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const kind = event.target.value as MountKind;
                         setMounts((rows) =>
-                          patchRow(rows, index, { kind: event.target.value as MountKind }),
-                        )
-                      }
+                          patchRow(rows, index, {
+                            kind,
+                            // A tmpfs mount has no source, and the backend says
+                            // so — but the field is disabled once tmpfs is chosen,
+                            // so a leftover path would be an unfixable error.
+                            ...(kind === "tmpfs" ? { source: "" } : {}),
+                          }),
+                        );
+                      }}
                       options={[
                         { value: "volume", label: t("create.kindVolume") },
                         { value: "bind", label: t("create.kindBind") },
@@ -567,6 +672,50 @@ function CreateDialog({
                 ))}
               </div>
             )}
+            {networkNames.some((name) => !networks.some((network) => network.name === name)) && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {networkNames
+                  .filter((name) => !networks.some((network) => network.name === name))
+                  .map((name) => (
+                    <span
+                      key={name}
+                      className="inline-flex items-center gap-1 rounded-md border border-theme-accent-primary/40 bg-theme-accent-primary/20 px-2 py-1 text-xs text-theme-accent-primary"
+                    >
+                      {name}
+                      <span className="text-[10px] text-theme-text-muted">{t("create.networkNewBadge")}</span>
+                      <button
+                        type="button"
+                        aria-label={t("create.removeRow")}
+                        onClick={() => toggleNetwork(name)}
+                        className="ml-1 text-theme-text-muted hover:text-theme-text-primary"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+              </div>
+            )}
+            <div className="mt-2 flex items-end gap-2">
+              <Input
+                size="sm"
+                className="w-56"
+                label={t("create.networkNew")}
+                placeholder="my_network"
+                value={newNetwork}
+                onChange={(event) => setNewNetwork(event.target.value)}
+                data-testid="docker-create-network-name"
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={addNetworkByName}
+                disabled={!newNetwork.trim()}
+                data-testid="docker-create-network-add"
+              >
+                {t("create.networkAdd")}
+              </Button>
+            </div>
+            <p className="mt-1 text-[11px] text-theme-text-muted">{t("create.networkNewHint")}</p>
           </section>
 
           <section>
@@ -720,19 +869,429 @@ function CreateDialog({
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-theme-border-primary pt-3">
-          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+          <Button variant="ghost" size="sm" onClick={requestClose} disabled={busy}>
             {t("close")}
           </Button>
           <Button
             variant="primary"
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || Boolean(previewError) || !spec.image || !spec.name}
+            disabled={
+              busy ||
+              previewPending ||
+              Boolean(previewError) ||
+              !spec.image ||
+              !spec.name ||
+              Object.values(rowErrors).some(Boolean)
+            }
             data-testid="docker-create-submit"
           >
-            {confirmPrivileged ? t("create.confirmPrivileged") : t("create.submit")}
+            {busy ? t("create.creating") : confirmPrivileged ? t("create.confirmPrivileged") : t("create.submit")}
           </Button>
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Container limits editor: only the fields Docker can change in place. */
+function UpdateDialog({
+  container,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  container: DockerContainer;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (spec: ContainerUpdateSpec) => Promise<boolean>;
+}) {
+  const { t } = useTranslation("docker");
+  const [restart, setRestart] = useState("");
+  const [memory, setMemory] = useState("");
+  const [memorySwap, setMemorySwap] = useState("");
+  const [cpus, setCpus] = useState("");
+  const [cpuset, setCpuset] = useState("");
+  const [error, setError] = useState<DockerError | null>(null);
+
+  const spec: ContainerUpdateSpec = {
+    restart: restart || null,
+    memory: memory.trim() || null,
+    memorySwap: memorySwap.trim() || null,
+    cpus: cpus.trim() || null,
+    cpuset: cpuset.trim() || null,
+  };
+  const changed = Boolean(restart || memory.trim() || memorySwap.trim() || cpus.trim() || cpuset.trim());
+
+  const submit = async () => {
+    const ok = await onSubmit(spec);
+    if (!ok) setError(useDockerStore.getState().error);
+  };
+
+  return (
+    <Modal isOpen onClose={onClose} size="lg" labelledBy="docker-update-title">
+      <div className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 id="docker-update-title" className="text-sm font-semibold text-theme-text-primary">
+            {t("update.title", { name: container.name })}
+          </h2>
+          <IconButton icon={<CloseIcon size="sm" />} label={t("close")} variant="ghost" size="sm" onClick={onClose} />
+        </div>
+        <p className="text-[11px] text-theme-text-muted">{t("update.immutableNote")}</p>
+        {error && (
+          <div className="rounded-md border border-theme-status-error/40 bg-theme-status-error/10 px-3 py-2 text-xs" role="alert">
+            <span className="font-mono uppercase text-theme-status-error mr-2">{t(`errorKind.${error.kind}`)}</span>
+            <span className="text-theme-text-secondary break-words">{error.message}</span>
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Select
+            size="sm"
+            label={t("update.restart")}
+            value={restart}
+            onChange={(event) => setRestart(event.target.value)}
+            options={[
+              { value: "", label: t("update.unchanged") },
+              { value: "no", label: t("create.restartNo") },
+              { value: "always", label: t("create.restartAlways") },
+              { value: "unless-stopped", label: t("create.restartUnlessStopped") },
+              { value: "on-failure", label: t("create.restartOnFailure") },
+            ]}
+          />
+          <div />
+          <Input size="sm" label={t("create.memory")} value={memory} placeholder="512m" onChange={(event) => setMemory(event.target.value)} />
+          <Input size="sm" label={t("update.memorySwap")} value={memorySwap} placeholder="-1" onChange={(event) => setMemorySwap(event.target.value)} />
+          <Input size="sm" label={t("create.cpus")} value={cpus} placeholder="1.5" onChange={(event) => setCpus(event.target.value)} />
+          <Input size="sm" label={t("create.cpuset")} value={cpuset} placeholder="0-3" onChange={(event) => setCpuset(event.target.value)} />
+        </div>
+        <div className="flex justify-end gap-2 border-t border-theme-border-primary pt-3">
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+            {t("close")}
+          </Button>
+          <Button variant="primary" size="sm" disabled={busy || !changed} onClick={() => void submit()} data-testid="docker-update-submit">
+            {t("update.submit")}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function RenameDialog({
+  container,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  container: DockerContainer;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (name: string) => Promise<boolean>;
+}) {
+  const { t } = useTranslation("docker");
+  const [name, setName] = useState(container.name);
+  const [error, setError] = useState<DockerError | null>(null);
+
+  return (
+    <Modal isOpen onClose={onClose} size="md" labelledBy="docker-rename-title">
+      <div className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 id="docker-rename-title" className="text-sm font-semibold text-theme-text-primary">
+            {t("rename.title", { name: container.name })}
+          </h2>
+          <IconButton icon={<CloseIcon size="sm" />} label={t("close")} variant="ghost" size="sm" onClick={onClose} />
+        </div>
+        {error && (
+          <div className="rounded-md border border-theme-status-error/40 bg-theme-status-error/10 px-3 py-2 text-xs" role="alert">
+            <span className="font-mono uppercase text-theme-status-error mr-2">{t(`errorKind.${error.kind}`)}</span>
+            <span className="text-theme-text-secondary break-words">{error.message}</span>
+          </div>
+        )}
+        <Input
+          size="sm"
+          label={t("create.name")}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          helperText={t("create.nameHint")}
+          data-testid="docker-rename-input"
+        />
+        <div className="flex justify-end gap-2 border-t border-theme-border-primary pt-3">
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+            {t("close")}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy || !name.trim() || name.trim() === container.name}
+            onClick={async () => {
+              if (!(await onSubmit(name.trim()))) setError(useDockerStore.getState().error);
+            }}
+            data-testid="docker-rename-submit"
+          >
+            {t("rename.submit")}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function VolumeCreateDialog({
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (name: string, driver: string | null, opts: EnvSpec[]) => Promise<boolean>;
+}) {
+  const { t } = useTranslation("docker");
+  const [name, setName] = useState("");
+  const [driver, setDriver] = useState("");
+  const [opts, setOpts] = useState<EnvSpec[]>([]);
+  const [error, setError] = useState<DockerError | null>(null);
+
+  return (
+    <Modal isOpen onClose={onClose} size="lg" labelledBy="docker-volume-create-title">
+      <div className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 id="docker-volume-create-title" className="text-sm font-semibold text-theme-text-primary">
+            {t("volumes.create")}
+          </h2>
+          <IconButton icon={<CloseIcon size="sm" />} label={t("close")} variant="ghost" size="sm" onClick={onClose} />
+        </div>
+        {error && (
+          <div className="rounded-md border border-theme-status-error/40 bg-theme-status-error/10 px-3 py-2 text-xs" role="alert">
+            <span className="font-mono uppercase text-theme-status-error mr-2">{t(`errorKind.${error.kind}`)}</span>
+            <span className="text-theme-text-secondary break-words">{error.message}</span>
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input size="sm" label={t("volumes.name")} value={name} placeholder="app_data" onChange={(event) => setName(event.target.value)} />
+          <Input size="sm" label={t("volumes.driver")} value={driver} placeholder="local" onChange={(event) => setDriver(event.target.value)} />
+        </div>
+        <KeyValueSection
+          title={t("volumes.options")}
+          addLabel={t("create.addEnv")}
+          emptyLabel={t("volumes.optionsEmpty")}
+          keyPlaceholder="type"
+          valuePlaceholder="nfs"
+          rows={opts}
+          onChange={setOpts}
+        />
+        <div className="flex justify-end gap-2 border-t border-theme-border-primary pt-3">
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+            {t("close")}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy || !name.trim()}
+            onClick={async () => {
+              const ok = await onSubmit(name.trim(), driver.trim() || null, opts);
+              if (!ok) setError(useDockerStore.getState().error);
+            }}
+            data-testid="docker-volume-create-submit"
+          >
+            {t("volumes.create")}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function NetworkCreateDialog({
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (spec: NetworkCreateSpec) => Promise<boolean>;
+}) {
+  const { t } = useTranslation("docker");
+  const [name, setName] = useState("");
+  const [driver, setDriver] = useState("bridge");
+  const [subnet, setSubnet] = useState("");
+  const [gateway, setGateway] = useState("");
+  const [ipRange, setIpRange] = useState("");
+  const [internal, setInternal] = useState(false);
+  const [attachable, setAttachable] = useState(false);
+  const [ipv6, setIpv6] = useState(false);
+  const [error, setError] = useState<DockerError | null>(null);
+
+  const spec: NetworkCreateSpec = {
+    name: name.trim(),
+    driver,
+    subnet: subnet.trim() || null,
+    gateway: gateway.trim() || null,
+    ipRange: ipRange.trim() || null,
+    internal,
+    attachable,
+    ipv6,
+    labels: [],
+  };
+
+  return (
+    <Modal isOpen onClose={onClose} size="lg" labelledBy="docker-network-create-title">
+      <div className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 id="docker-network-create-title" className="text-sm font-semibold text-theme-text-primary">
+            {t("networks.create")}
+          </h2>
+          <IconButton icon={<CloseIcon size="sm" />} label={t("close")} variant="ghost" size="sm" onClick={onClose} />
+        </div>
+        {error && (
+          <div className="rounded-md border border-theme-status-error/40 bg-theme-status-error/10 px-3 py-2 text-xs" role="alert">
+            <span className="font-mono uppercase text-theme-status-error mr-2">{t(`errorKind.${error.kind}`)}</span>
+            <span className="text-theme-text-secondary break-words">{error.message}</span>
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input size="sm" label={t("networks.name")} value={name} placeholder="app_net" onChange={(event) => setName(event.target.value)} />
+          <Select
+            size="sm"
+            label={t("networks.driver")}
+            value={driver}
+            onChange={(event) => setDriver(event.target.value)}
+            options={["bridge", "overlay", "macvlan", "ipvlan", "none"].map((value) => ({ value, label: value }))}
+          />
+          <Input size="sm" label={t("networks.subnet")} value={subnet} placeholder="172.28.0.0/16" onChange={(event) => setSubnet(event.target.value)} />
+          <Input size="sm" label={t("networks.gateway")} value={gateway} placeholder="172.28.0.1" onChange={(event) => setGateway(event.target.value)} />
+          <Input size="sm" label={t("networks.ipRange")} value={ipRange} placeholder="172.28.5.0/24" onChange={(event) => setIpRange(event.target.value)} />
+        </div>
+        <div className="flex flex-wrap gap-4">
+          <Checkbox label={t("networks.internal")} checked={internal} onChange={(event) => setInternal(event.target.checked)} />
+          <Checkbox label={t("networks.attachable")} checked={attachable} onChange={(event) => setAttachable(event.target.checked)} />
+          <Checkbox label={t("networks.ipv6")} checked={ipv6} onChange={(event) => setIpv6(event.target.checked)} />
+        </div>
+        <div className="flex justify-end gap-2 border-t border-theme-border-primary pt-3">
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+            {t("close")}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy || !name.trim()}
+            onClick={async () => {
+              const ok = await onSubmit(spec);
+              if (!ok) setError(useDockerStore.getState().error);
+            }}
+            data-testid="docker-network-create-submit"
+          >
+            {t("networks.create")}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Pull an image with live progress; ownership follows the stream session. */
+function PullDialog({ distro, onClose }: { distro: string; onClose: () => void }) {
+  const { t } = useTranslation("docker");
+  const [image, setImage] = useState("");
+  const [lines, setLines] = useState<string[]>([]);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<DockerError | null>(null);
+  const [done, setDone] = useState(false);
+  const sessionRef = useRef(0);
+
+  useEffect(() => () => {
+    if (sessionRef.current) {
+      void dockerService.stopPull(distro, sessionRef.current).catch(() => undefined);
+      sessionRef.current = 0;
+    }
+  }, [distro]);
+
+  const start = async () => {
+    const target = image.trim();
+    if (!target || running) return;
+    const session = nextStatsSession();
+    sessionRef.current = session;
+    setLines([]);
+    setError(null);
+    setDone(false);
+    setRunning(true);
+    try {
+      await dockerService.startPull(distro, target, session, (event: PullEvent) => {
+        if (event.type === "line") {
+          setLines((current) => {
+            const next = [...current, event.data];
+            return next.length > 500 ? next.slice(next.length - 500) : next;
+          });
+        } else if (event.type === "error") {
+          setError(event.data);
+          setRunning(false);
+        } else {
+          setDone(true);
+          setRunning(false);
+          void useDockerStore.getState().refresh();
+        }
+      });
+    } catch (raw) {
+      setError(normalizeDockerError(raw));
+      setRunning(false);
+    }
+  };
+
+  const cancel = async () => {
+    if (sessionRef.current) {
+      await dockerService.stopPull(distro, sessionRef.current).catch(() => undefined);
+      sessionRef.current = 0;
+    }
+    setRunning(false);
+  };
+
+  return (
+    <Modal isOpen onClose={onClose} size="lg" labelledBy="docker-pull-title">
+      <div className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 id="docker-pull-title" className="text-sm font-semibold text-theme-text-primary">
+            {t("images.pull")}
+          </h2>
+          <IconButton icon={<CloseIcon size="sm" />} label={t("close")} variant="ghost" size="sm" onClick={onClose} />
+        </div>
+        <div className="flex items-end gap-2">
+          <Input
+            size="sm"
+            className="flex-1"
+            label={t("pull.image")}
+            value={image}
+            placeholder="nginx:1.27"
+            onChange={(event) => setImage(event.target.value)}
+            data-testid="docker-pull-image"
+          />
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={running || !image.trim()}
+            onClick={() => void start()}
+            data-testid="docker-pull-start"
+          >
+            {t("pull.start")}
+          </Button>
+          {running && (
+            <Button variant="ghost" size="sm" onClick={() => void cancel()} data-testid="docker-pull-cancel">
+              {t("pull.cancel")}
+            </Button>
+          )}
+        </div>
+        {error && (
+          <div className="rounded-md border border-theme-status-error/40 bg-theme-status-error/10 px-3 py-2 text-xs" role="alert">
+            <span className="font-mono uppercase text-theme-status-error mr-2">{t(`errorKind.${error.kind}`)}</span>
+            <span className="text-theme-text-secondary break-words">{error.message}</span>
+          </div>
+        )}
+        {done && !error && (
+          <p className="text-xs text-theme-status-success" data-testid="docker-pull-done">
+            {t("pull.done")}
+          </p>
+        )}
+        <pre className="max-h-[45vh] overflow-auto whitespace-pre-wrap break-all rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] text-theme-text-secondary" data-testid="docker-pull-output">
+          {lines.join("\n") || (running ? t("pull.waiting") : "")}
+        </pre>
       </div>
     </Modal>
   );
@@ -919,6 +1478,9 @@ export function DockerPage() {
   const clearError = useDockerStore((s) => s.clearError);
   const containerAction = useDockerStore((s) => s.containerAction);
   const createContainer = useDockerStore((s) => s.createContainer);
+  const updateContainer = useDockerStore((s) => s.updateContainer);
+  const renameContainer = useDockerStore((s) => s.renameContainer);
+  const createNetwork = useDockerStore((s) => s.createNetwork);
   const removeImage = useDockerStore((s) => s.removeImage);
   const pruneImages = useDockerStore((s) => s.pruneImages);
   const removeVolume = useDockerStore((s) => s.removeVolume);
@@ -939,11 +1501,16 @@ export function DockerPage() {
 
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [updateTarget, setUpdateTarget] = useState<DockerContainer | null>(null);
+  const [renameTarget, setRenameTarget] = useState<DockerContainer | null>(null);
+  const [volumeCreateOpen, setVolumeCreateOpen] = useState(false);
+  const [networkCreateOpen, setNetworkCreateOpen] = useState(false);
+  const [pullOpen, setPullOpen] = useState(false);
   const [logsTarget, setLogsTarget] = useState<{ distro: string; container: DockerContainer } | null>(
     null,
   );
   const [logsTail, setLogsTail] = useState(200);
-  const [logsData, setLogsData] = useState<DockerLogs | null>(null);
+  const [logLines, setLogLines] = useState<string[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<DockerError | null>(null);
   const [statsByContainer, setStatsByContainer] = useState<Record<string, DockerContainerStats>>({});
@@ -1041,8 +1608,13 @@ export function DockerPage() {
   useEffect(() => {
     setConfirm(null);
     setCreateOpen(false);
+    setUpdateTarget(null);
+    setRenameTarget(null);
+    setVolumeCreateOpen(false);
+    setNetworkCreateOpen(false);
+    setPullOpen(false);
     setLogsTarget(null);
-    setLogsData(null);
+    setLogLines([]);
     setLogsError(null);
     setLogsLoading(false);
     setStatsByContainer({});
@@ -1167,35 +1739,57 @@ export function DockerPage() {
     };
   }, [distro, distroRunning, engine, t]);
 
-  // Load logs when the modal opens, the tail size changes, or the distro changes.
+  // Follow the container's log stream while the modal is open: the tail is
+  // read once, then new lines arrive through the channel until the user closes
+  // the modal or changes the tail size.
   useEffect(() => {
     if (!logsTarget || logsTarget.distro !== distro) {
       setLogsLoading(false);
       return;
     }
-    let cancelled = false;
-    setLogsLoading(true);
+    let disposed = false;
+    const session = nextStatsSession();
+    setLogLines([]);
     setLogsError(null);
+    setLogsLoading(true);
+    const MAX_LINES = 2000;
     dockerService
-      .containerLogs(logsTarget.distro, logsTarget.container.id, logsTail)
-      .then((data) => {
-        if (!cancelled) setLogsData(data);
-      })
+      .startLogs(
+        logsTarget.distro,
+        logsTarget.container.id,
+        logsTail,
+        session,
+        (event: LogsEvent) => {
+          if (disposed) return;
+          if (event.type === "line") {
+            setLogsLoading(false);
+            setLogLines((lines) => {
+              const next = [...lines, event.data];
+              return next.length > MAX_LINES ? next.slice(next.length - MAX_LINES) : next;
+            });
+          } else if (event.type === "error") {
+            setLogsError(event.data);
+            setLogsLoading(false);
+          } else {
+            setLogsLoading(false);
+          }
+        },
+      )
       .catch((raw) => {
-        if (!cancelled) setLogsError(normalizeDockerError(raw));
-      })
-      .finally(() => {
-        if (!cancelled) setLogsLoading(false);
+        if (disposed) return;
+        setLogsError(normalizeDockerError(raw));
+        setLogsLoading(false);
       });
     return () => {
-      cancelled = true;
+      disposed = true;
+      void dockerService.stopLogs(logsTarget.distro, session).catch(() => undefined);
     };
   }, [distro, logsTarget, logsTail]);
 
   const openLogs = useCallback((container: DockerContainer) => {
     const current = useDockerStore.getState().distro;
     if (!current) return;
-    setLogsData(null);
+    setLogLines([]);
     setLogsError(null);
     setLogsLoading(true);
     setLogsTarget({ distro: current, container });
@@ -1285,6 +1879,50 @@ export function DockerPage() {
       <div className="flex items-center gap-2">
         {tab === "images" && (
           <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => setPullOpen(true)}
+            data-testid="docker-image-pull-button"
+          >
+            {t("images.pull")}
+          </Button>
+        )}
+        {tab === "containers" && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => setPullOpen(true)}
+            data-testid="docker-image-pull-button-containers"
+          >
+            {t("images.pull")}
+          </Button>
+        )}
+        {tab === "volumes" && (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => setVolumeCreateOpen(true)}
+            data-testid="docker-volume-create-button"
+          >
+            {t("volumes.create")}
+          </Button>
+        )}
+        {tab === "networks" && (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => setNetworkCreateOpen(true)}
+            data-testid="docker-network-create-button"
+          >
+            {t("networks.create")}
+          </Button>
+        )}
+        {tab === "images" && (
+          <Button
             variant="secondary"
             size="sm"
             disabled={busy}
@@ -1346,6 +1984,17 @@ export function DockerPage() {
             stats={statsFor(statsByContainer, container)}
             onAction={(action) => confirmContainerAction(distro, container, action)}
             onLogs={() => openLogs(container)}
+            onUpdate={() => setUpdateTarget(container)}
+            onRename={() => setRenameTarget(container)}
+            onConsole={() => {
+              void dockerService.openConsole(distro, container.id).catch((raw) => {
+                useNotificationStore.getState().addNotification({
+                  type: "error",
+                  title: t("console.failed"),
+                  message: normalizeDockerError(raw).message,
+                });
+              });
+            }}
             t={t}
             locale={i18n.language}
           />
@@ -1484,14 +2133,7 @@ export function DockerPage() {
     );
   };
 
-  const logsText = logsData
-    ? [
-        logsData.stdout.trim() ? logsData.stdout.trimEnd() : "",
-        logsData.stderr.trim() ? `[stderr]\n${logsData.stderr.trimEnd()}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n")
-    : "";
+  const logsText = logLines.join("\n");
 
   return (
     <div className="flex flex-1 min-h-0 flex-col bg-theme-bg-primary text-theme-text-primary">
@@ -1551,7 +2193,7 @@ export function DockerPage() {
               data-testid="docker-create-button"
               disabled={busy}
               onClick={() => setCreateOpen(true)}
-              icon={<PlayIcon size="sm" />}
+              icon={<PlusIcon size="sm" />}
             >
               {t("create.button")}
             </Button>
@@ -1803,13 +2445,79 @@ export function DockerPage() {
           networks={networks}
           busy={busy}
           onClose={() => setCreateOpen(false)}
-          onSubmit={async (spec) => {
+          onSubmit={async (spec, newNetworks) => {
+            for (const name of newNetworks) {
+              const created = await createNetwork(distro, {
+                name,
+                driver: null,
+                subnet: null,
+                gateway: null,
+                ipRange: null,
+                internal: false,
+                attachable: false,
+                ipv6: false,
+                labels: [],
+              });
+              if (!created) return false;
+            }
             const ok = await createContainer(distro, spec);
             if (ok) setCreateOpen(false);
             return ok;
           }}
         />
       )}
+
+      {updateTarget && distro && (
+        <UpdateDialog
+          container={updateTarget}
+          busy={busy}
+          onClose={() => setUpdateTarget(null)}
+          onSubmit={async (spec) => {
+            const ok = await updateContainer(distro, updateTarget.id, spec);
+            if (ok) setUpdateTarget(null);
+            return ok;
+          }}
+        />
+      )}
+
+      {renameTarget && distro && (
+        <RenameDialog
+          container={renameTarget}
+          busy={busy}
+          onClose={() => setRenameTarget(null)}
+          onSubmit={async (name) => {
+            const ok = await renameContainer(distro, renameTarget.id, name);
+            if (ok) setRenameTarget(null);
+            return ok;
+          }}
+        />
+      )}
+
+      {volumeCreateOpen && distro && (
+        <VolumeCreateDialog
+          busy={busy}
+          onClose={() => setVolumeCreateOpen(false)}
+          onSubmit={async (name, driver, opts) => {
+            const ok = await useDockerStore.getState().createVolume(distro, name, driver, opts);
+            if (ok) setVolumeCreateOpen(false);
+            return ok;
+          }}
+        />
+      )}
+
+      {networkCreateOpen && distro && (
+        <NetworkCreateDialog
+          busy={busy}
+          onClose={() => setNetworkCreateOpen(false)}
+          onSubmit={async (spec) => {
+            const ok = await createNetwork(distro, spec);
+            if (ok) setNetworkCreateOpen(false);
+            return ok;
+          }}
+        />
+      )}
+
+      {pullOpen && distro && <PullDialog distro={distro} onClose={() => setPullOpen(false)} />}
 
       <ConfirmDialog
         isOpen={Boolean(confirm)}
@@ -1844,12 +2552,18 @@ function ContainerCard({
   stats,
   onAction,
   onLogs,
+  onUpdate,
+  onRename,
+  onConsole,
   t,
 }: RowCommon & {
   container: DockerContainer;
   stats?: DockerContainerStats;
   onAction: (action: ContainerActionName) => void;
   onLogs: () => void;
+  onUpdate: () => void;
+  onRename: () => void;
+  onConsole: () => void;
 }) {
   const kind = coreStateKind(container.state);
   const dotClass =
@@ -1994,6 +2708,35 @@ function ContainerCard({
           disabled={busy}
           onClick={onLogs}
           data-testid={`container-logs-${container.name}`}
+        />
+        {kind === "running" && (
+          <IconButton
+            icon={<TerminalWindowIcon size="sm" />}
+            label={t("action.console")}
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={onConsole}
+            data-testid={`container-console-${container.name}`}
+          />
+        )}
+        <IconButton
+          icon={<SettingsIcon size="sm" />}
+          label={t("action.update")}
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={onUpdate}
+          data-testid={`container-update-${container.name}`}
+        />
+        <IconButton
+          icon={<EditIcon size="sm" />}
+          label={t("action.rename")}
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={onRename}
+          data-testid={`container-rename-${container.name}`}
         />
         <IconButton
           icon={<TrashIcon size="sm" />}

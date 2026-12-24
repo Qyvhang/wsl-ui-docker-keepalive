@@ -6,10 +6,16 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   ContainerActionName,
   ContainerCreateSpec,
+  ContainerUpdateSpec,
+  DockerDiskUsage,
   DockerError,
   DockerErrorKind,
   DockerLogs,
   DockerSnapshot,
+  EnvSpec,
+  LogsEvent,
+  NetworkCreateSpec,
+  PullEvent,
   StatsEvent,
 } from "../types/docker";
 
@@ -32,6 +38,21 @@ function toKind(value: unknown): DockerErrorKind {
 }
 
 /**
+ * serde rejects an argument before the command body ever runs, and Tauri hands
+ * that back as plain text ("invalid type: floating point `1.5`, expected u16",
+ * "unknown field `hostProt`"). It is a form bug, not a Docker failure, and
+ * labelling it "Docker command failed" sends the user looking at the daemon.
+ */
+function isArgumentRejection(message: string): boolean {
+  return /^(invalid |unknown field|missing field|data did not match)/.test(message.trim());
+}
+
+function kindFor(candidate: { kind?: unknown }, message: string): DockerErrorKind {
+  const kind = toKind(candidate.kind);
+  return kind === "commandFailed" && isArgumentRejection(message) ? "invalidArgument" : kind;
+}
+
+/**
  * Normalise whatever Tauri rejected with into a DockerError. Commands return
  * a serialised `DockerError` (may arrive as an object or a JSON string).
  */
@@ -46,7 +67,7 @@ export function normalizeDockerError(error: unknown): DockerError {
         : typeof candidate.kind === "string"
           ? candidate.kind
           : fallbackMessage;
-    return { kind: toKind(candidate.kind), message };
+    return { kind: kindFor(candidate, message), message };
   }
   if (typeof error === "string") {
     try {
@@ -59,13 +80,16 @@ export function normalizeDockerError(error: unknown): DockerError {
               ? parsed.kind
               : null;
         if (message !== null) {
-          return { kind: toKind(parsed.kind), message };
+          return { kind: kindFor(parsed, message), message };
         }
       }
     } catch {
       // plain string error
     }
-    return { kind: "commandFailed", message: error };
+    return {
+      kind: isArgumentRejection(error) ? "invalidArgument" : "commandFailed",
+      message: error,
+    };
   }
   return { kind: "commandFailed", message: fallbackMessage };
 }
@@ -113,6 +137,65 @@ export const dockerService = {
 
   stopStats: (distro: string, session: number) =>
     call<void>("docker_stats_stop", { distro, session }),
+
+  // ==================== Container management ====================
+
+  updateContainer: (distro: string, id: string, spec: ContainerUpdateSpec) =>
+    call<void>("docker_container_update", { distro, id, spec }),
+
+  renameContainer: (distro: string, id: string, name: string) =>
+    call<void>("docker_container_rename", { distro, id, name }),
+
+  /** Open a console inside the container in the user's terminal. */
+  openConsole: (distro: string, id: string, shell?: string) =>
+    call<void>("docker_container_console", { distro, id, shell }),
+
+  /** Start a `docker logs --follow` stream for one container. */
+  startLogs: async (
+    distro: string,
+    id: string,
+    tail: number,
+    session: number,
+    onEvent: (event: LogsEvent) => void,
+  ) => {
+    const channel = new Channel<LogsEvent>();
+    channel.onmessage = onEvent;
+    await call<void>("docker_logs_start", { distro, id, tail, session, onEvent: channel });
+  },
+
+  stopLogs: (distro: string, session: number) =>
+    call<void>("docker_logs_stop", { distro, session }),
+
+  // ==================== Volumes / networks ====================
+
+  createVolume: (distro: string, name: string, driver?: string | null, opts?: EnvSpec[]) =>
+    call<string>("docker_volume_create", { distro, name, driver, opts }),
+
+  createNetwork: (distro: string, spec: NetworkCreateSpec) =>
+    call<string>("docker_network_create", { distro, spec }),
+
+  // ==================== Image pull stream ====================
+
+  startPull: async (
+    distro: string,
+    image: string,
+    session: number,
+    onEvent: (event: PullEvent) => void,
+  ) => {
+    const channel = new Channel<PullEvent>();
+    channel.onmessage = onEvent;
+    await call<void>("docker_image_pull_start", { distro, image, session, onEvent: channel });
+  },
+
+  stopPull: (distro: string, session: number) =>
+    call<void>("docker_image_pull_stop", { distro, session }),
+
+  // ==================== Disk usage ====================
+
+  systemDf: (distro: string) => call<DockerDiskUsage>("docker_system_df", { distro }),
+
+  pruneSystem: (distro: string, all: boolean, volumes: boolean) =>
+    call<string>("docker_prune_system", { distro, all, volumes }),
 
   removeImage: (distro: string, id: string, force = false) =>
     call<void>("docker_remove_image", { distro, id, force }),

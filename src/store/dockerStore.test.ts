@@ -8,6 +8,11 @@ const { service } = vi.hoisted(() => ({
     containerLogs: vi.fn(),
     createContainer: vi.fn(),
     previewContainer: vi.fn(),
+    updateContainer: vi.fn(),
+    renameContainer: vi.fn(),
+    createVolume: vi.fn(),
+    createNetwork: vi.fn(),
+    pruneSystem: vi.fn(),
     removeImage: vi.fn(),
     pruneImages: vi.fn(),
     removeVolume: vi.fn(),
@@ -469,4 +474,41 @@ describe("dockerStore", () => {
     expect(ok).toBe(false);
     expect(service.createContainer).not.toHaveBeenCalled();
   });
+
+  it("updates container limits and picks up the refreshed snapshot", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+    service.updateContainer.mockResolvedValueOnce(undefined);
+
+    const ok = await useDockerStore.getState().updateContainer("Ubuntu", "abc123", { cpus: "1.5" });
+
+    expect(ok).toBe(true);
+    expect(service.updateContainer).toHaveBeenCalledWith("Ubuntu", "abc123", { cpus: "1.5" });
+    expect(service.snapshot).toHaveBeenCalledWith("Ubuntu");
+    expect(useDockerStore.getState().pendingAction).toBeNull();
+  });
+
+  it("creates a network and a volume through the action lock", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+    service.createNetwork.mockResolvedValueOnce("net-id");
+    service.createVolume.mockResolvedValueOnce("vol");
+
+    expect(
+      await useDockerStore.getState().createNetwork("Ubuntu", {
+        name: "app-net",
+        driver: "bridge",
+        subnet: null,
+        gateway: null,
+        ipRange: null,
+        internal: false,
+        attachable: false,
+        ipv6: false,
+        labels: [],
+      }),
+    ).toBe(true);
+    expect(await useDockerStore.getState().createVolume("Ubuntu", "data", "local", [])).toBe(true);
+    expect(service.createNetwork).toHaveBeenCalledWith("Ubuntu", expect.objectContaining({ name: "app-net" }));
+    expect(service.createVolume).toHaveBeenCalledWith("Ubuntu", "data", "local", []);
+    expect(useDockerStore.getState().pendingAction).toBeNull();
+  });
+
 });

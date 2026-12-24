@@ -108,7 +108,16 @@
     "preview": "Podgląd polecenia",
     "previewPending": "Sprawdzanie polecenia…",
     "previewNote": "Tworzony przez ten sam kod, który wykonuje polecenie, więc wartości podobne do poświadczeń są maskowane.",
-    "submit": "Utwórz kontener"
+    "submit": "Utwórz kontener",
+    "networkNew": "New network",
+    "networkNewBadge": "new",
+    "networkAdd": "Add",
+    "networkNewHint": "Networks that do not exist yet are created before the container starts.",
+    "imageSuggestPlaceholder": "Pick from local images…",
+    "privilegedHint": "Przyznaje kontenerowi bezpośredni dostęp do urządzeń hosta i większości przywilejów jądra.",
+    "busy": "Inna operacja Dockera wciąż trwa.",
+    "creating": "Tworzenie…",
+    "portInvalid": "Podaj liczbowy port do 65535."
   },
   "tab": {
     "containers": "Kontenery",
@@ -130,7 +139,10 @@
     "restart": "Uruchom ponownie",
     "logs": "Logi",
     "delete": "Usuń",
-    "unpause": "Wznów"
+    "unpause": "Wznów",
+    "console": "Console",
+    "update": "Update limits",
+    "rename": "Rename"
   },
   "stats": {
     "cpu": "CPU",
@@ -157,7 +169,8 @@
     "pruneMessage": "Usunąć wszystkie wiszące (nieoznaczone) obrazy?",
     "deleteTitle": "Usuń obraz",
     "deleteMessage": "Usunąć obraz „{{name}}”?",
-    "deleteAllTags": "Wszystkie tagi tego obrazu zostaną usunięte, gdy go usuniesz."
+    "deleteAllTags": "Wszystkie tagi tego obrazu zostaną usunięte, gdy go usuniesz.",
+    "pull": "Pull image"
   },
   "volumes": {
     "empty": "Nie znaleziono woluminów w tej dystrybucji.",
@@ -165,7 +178,12 @@
     "pruneTitle": "Usuń nieużywane woluminy",
     "pruneMessage": "Usunąć woluminy, które nie są używane przez żaden kontener?",
     "deleteTitle": "Usuń wolumin",
-    "deleteMessage": "Usunąć wolumin „{{name}}”?"
+    "deleteMessage": "Usunąć wolumin „{{name}}”?",
+    "create": "Create volume",
+    "name": "Name",
+    "driver": "Driver",
+    "options": "Options",
+    "optionsEmpty": "No options"
   },
   "networks": {
     "empty": "Nie znaleziono sieci w tej dystrybucji.",
@@ -173,7 +191,15 @@
     "noContainers": "Brak podłączonych kontenerów",
     "builtin": "Sieć wbudowana (nie można jej usunąć)",
     "deleteTitle": "Usuń sieć",
-    "deleteMessage": "Usunąć sieć „{{name}}”?"
+    "deleteMessage": "Usunąć sieć „{{name}}”?",
+    "create": "Create network",
+    "name": "Name",
+    "driver": "Driver",
+    "subnet": "Subnet (CIDR)",
+    "gateway": "Gateway",
+    "ipRange": "IP range (CIDR)",
+    "attachable": "Attachable",
+    "ipv6": "IPv6"
   },
   "logs": {
     "title": "Logi — {{name}}",
@@ -188,10 +214,33 @@
   "prune": {
     "imagesDone": "Wiszące obrazy usunięte",
     "volumesDone": "Nieużywane woluminy usunięte",
-    "nothing": "Nie ma nic do usunięcia."
+    "nothing": "Nie ma nic do usunięcia.",
+    "systemDone": "System pruned"
   },
   "empty": {
     "noDistroTitle": "Brak działającej dystrybucji WSL",
     "noDistroHint": "Uruchom na stronie głównej dystrybucję z zainstalowanym Docker, a następnie wróć tutaj."
+  },
+  "console": {
+    "failed": "Could not open the container console"
+  },
+  "update": {
+    "title": "Update limits — {{name}}",
+    "immutableNote": "Ports, environment variables and mounts cannot be changed in place. Recreate the container to change them.",
+    "restart": "Restart policy",
+    "unchanged": "Leave unchanged",
+    "memorySwap": "Memory + swap limit",
+    "submit": "Apply limits"
+  },
+  "rename": {
+    "title": "Rename container — {{name}}",
+    "submit": "Rename"
+  },
+  "pull": {
+    "image": "Image",
+    "start": "Pull",
+    "cancel": "Cancel",
+    "done": "Pull finished",
+    "waiting": "Waiting for the registry…"
   }
 }

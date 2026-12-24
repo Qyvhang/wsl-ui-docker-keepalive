@@ -96,3 +96,55 @@ it("finds each namespace for at least the English locale", () => {
     expect(namespacesOf("en")).toContain(`${namespace}/en`);
   }
 });
+
+/**
+ * Keys the code actually asks for must exist in `en`.
+ *
+ * The locale-vs-locale comparison above is blind to anything missing from the
+ * baseline, which is exactly how `create.privilegedHint` shipped: referenced in
+ * the dialog, absent from all 15 files, and rendered as the literal key under the
+ * one checkbox that needs an explanation.
+ */
+describe("docker keys used in code exist in en", () => {
+  const sources = import.meta.glob("../**/*.{ts,tsx}", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  }) as Record<string, string>;
+
+  const isDockerOnly = (text: string) =>
+    (text.match(/useTranslation\(\s*["']docker["']\s*\)/g) ?? []).length > 0 &&
+    !/useTranslation\(\s*["'](?!docker)["']/.test(text);
+
+  const used = new Map<string, string>();
+  for (const [path, text] of Object.entries(sources)) {
+    if (path.endsWith(".test.ts") || path.endsWith(".test.tsx")) continue;
+    const dockerFile = isDockerOnly(text);
+    for (const match of text.matchAll(/\btDocker\(\s*"([a-zA-Z][\w.]*)"/g)) {
+      used.set(match[1], path);
+    }
+    if (dockerFile) {
+      for (const match of text.matchAll(/\bt\(\s*"docker:([a-zA-Z][\w.]*)"/g)) {
+        used.set(match[1], path);
+      }
+      for (const match of text.matchAll(/\bt\(\s*"([a-zA-Z][\w.]*)"/g)) {
+        used.set(match[1], path);
+      }
+    }
+  }
+
+  const baseline = parts.get("docker/en") as Map<string, string>;
+
+  it("finds the calls it is meant to check", () => {
+    // A broken regex would make the rest of this suite vacuously true.
+    expect(used.size).toBeGreaterThan(150);
+  });
+
+  it("every literal key resolves in en/docker.json", () => {
+    const missing = [...used.entries()]
+      .filter(([key]) => !baseline.has(key))
+      .map(([key, where]) => `${key} (${where.split("/").pop()})`)
+      .sort();
+    expect(missing).toEqual([]);
+  });
+});

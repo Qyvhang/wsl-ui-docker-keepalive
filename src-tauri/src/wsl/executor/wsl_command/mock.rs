@@ -873,6 +873,23 @@ Default Version: 2
         self.exec(distro, id, command)
     }
 
+    fn exec_program_with_stdin(
+        &self,
+        distro: &str,
+        id: Option<&str>,
+        program: &str,
+        args: &[&str],
+        stdin: &[u8],
+        as_root: bool,
+        _timeout_secs: u64,
+    ) -> Result<CommandOutput, WslError> {
+        debug!(
+            "Mock: exec_program_with_stdin distro='{}' id={:?} program='{}' args={:?} as_root={} stdin_len={}",
+            distro, id, program, args, as_root, stdin.len()
+        );
+        self.exec_program(distro, id, program, args)
+    }
+
     fn get_ip(&self, distro: &str) -> Result<CommandOutput, WslError> {
         if let Some(err) = self.check_error("get_ip") {
             return Err(err);

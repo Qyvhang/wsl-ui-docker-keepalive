@@ -108,7 +108,16 @@
     "preview": "Komut önizlemesi",
     "previewPending": "Komut denetleniyor…",
     "previewNote": "Komutu çalıştıran aynı kod üretir; kimlik bilgisi gibi görünen değerler burada maskelenir.",
-    "submit": "Konteyner oluştur"
+    "submit": "Konteyner oluştur",
+    "networkNew": "New network",
+    "networkNewBadge": "new",
+    "networkAdd": "Add",
+    "networkNewHint": "Networks that do not exist yet are created before the container starts.",
+    "imageSuggestPlaceholder": "Pick from local images…",
+    "privilegedHint": "Konteynere ana makine aygıtlarına ve çekirdek yetkilerinin çoğuna doğrudan erişim verir.",
+    "busy": "Başka bir Docker işlemi hâlâ çalışıyor.",
+    "creating": "Oluşturuluyor…",
+    "portInvalid": "65535'e kadar tam sayı bir port girin."
   },
   "tab": {
     "containers": "Kapsayıcılar",
@@ -130,7 +139,10 @@
     "restart": "Yeniden başlat",
     "logs": "Günlükler",
     "delete": "Sil",
-    "unpause": "Devam ettir"
+    "unpause": "Devam ettir",
+    "console": "Console",
+    "update": "Update limits",
+    "rename": "Rename"
   },
   "stats": {
     "cpu": "CPU",
@@ -157,7 +169,8 @@
     "pruneMessage": "Tüm sahipsiz (etiketsiz) imajlar kaldırılsın mı?",
     "deleteTitle": "İmajı sil",
     "deleteMessage": "\"{{name}}\" imajı silinsin mi?",
-    "deleteAllTags": "Bu imajı sildiğinizde tüm etiketleri kaldırılacaktır."
+    "deleteAllTags": "Bu imajı sildiğinizde tüm etiketleri kaldırılacaktır.",
+    "pull": "Pull image"
   },
   "volumes": {
     "empty": "Bu dağıtımda birim bulunamadı.",
@@ -165,7 +178,12 @@
     "pruneTitle": "Kullanılmayan birimleri temizle",
     "pruneMessage": "Hiçbir kapsayıcı tarafından kullanılmayan birimler kaldırılsın mı?",
     "deleteTitle": "Birimi sil",
-    "deleteMessage": "\"{{name}}\" birimi silinsin mi?"
+    "deleteMessage": "\"{{name}}\" birimi silinsin mi?",
+    "create": "Create volume",
+    "name": "Name",
+    "driver": "Driver",
+    "options": "Options",
+    "optionsEmpty": "No options"
   },
   "networks": {
     "empty": "Bu dağıtımda ağ bulunamadı.",
@@ -173,7 +191,15 @@
     "noContainers": "Bağlı kapsayıcı yok",
     "builtin": "Yerleşik ağ (kaldırılamaz)",
     "deleteTitle": "Ağı sil",
-    "deleteMessage": "\"{{name}}\" ağı silinsin mi?"
+    "deleteMessage": "\"{{name}}\" ağı silinsin mi?",
+    "create": "Create network",
+    "name": "Name",
+    "driver": "Driver",
+    "subnet": "Subnet (CIDR)",
+    "gateway": "Gateway",
+    "ipRange": "IP range (CIDR)",
+    "attachable": "Attachable",
+    "ipv6": "IPv6"
   },
   "logs": {
     "title": "Günlükler — {{name}}",
@@ -188,10 +214,33 @@
   "prune": {
     "imagesDone": "Sahipsiz imajlar temizlendi",
     "volumesDone": "Kullanılmayan birimler temizlendi",
-    "nothing": "Kaldırılacak öğe yok."
+    "nothing": "Kaldırılacak öğe yok.",
+    "systemDone": "System pruned"
   },
   "empty": {
     "noDistroTitle": "Çalışan WSL dağıtımı yok",
     "noDistroHint": "Ana sayfada Docker yüklü bir dağıtım başlatın, sonra buraya dönün."
+  },
+  "console": {
+    "failed": "Could not open the container console"
+  },
+  "update": {
+    "title": "Update limits — {{name}}",
+    "immutableNote": "Ports, environment variables and mounts cannot be changed in place. Recreate the container to change them.",
+    "restart": "Restart policy",
+    "unchanged": "Leave unchanged",
+    "memorySwap": "Memory + swap limit",
+    "submit": "Apply limits"
+  },
+  "rename": {
+    "title": "Rename container — {{name}}",
+    "submit": "Rename"
+  },
+  "pull": {
+    "image": "Image",
+    "start": "Pull",
+    "cancel": "Cancel",
+    "done": "Pull finished",
+    "waiting": "Waiting for the registry…"
   }
 }

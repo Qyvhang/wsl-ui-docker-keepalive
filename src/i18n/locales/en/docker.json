@@ -108,7 +108,16 @@
     "preview": "Command preview",
     "previewPending": "Checking the command…",
     "previewNote": "Rendered by the same code that runs the command, so a credential-looking value is masked here.",
-    "submit": "Create container"
+    "submit": "Create container",
+    "networkNew": "New network",
+    "networkNewBadge": "new",
+    "networkAdd": "Add",
+    "networkNewHint": "Networks that do not exist yet are created before the container starts.",
+    "imageSuggestPlaceholder": "Pick from local images…",
+    "privilegedHint": "Grants the container direct access to host devices and most kernel capabilities.",
+    "busy": "Another Docker operation is still running.",
+    "creating": "Creating…",
+    "portInvalid": "Enter a whole port number up to 65535."
   },
   "tab": {
     "containers": "Containers",
@@ -130,7 +139,10 @@
     "restart": "Restart",
     "logs": "Logs",
     "delete": "Delete",
-    "unpause": "Resume"
+    "unpause": "Resume",
+    "console": "Console",
+    "update": "Update limits",
+    "rename": "Rename"
   },
   "stats": {
     "cpu": "CPU",
@@ -157,7 +169,8 @@
     "pruneMessage": "Remove all dangling (untagged) images?",
     "deleteTitle": "Delete image",
     "deleteMessage": "Delete image \"{{name}}\"?",
-    "deleteAllTags": "All tags of this image will be removed when you delete it."
+    "deleteAllTags": "All tags of this image will be removed when you delete it.",
+    "pull": "Pull image"
   },
   "volumes": {
     "empty": "No volumes found in this distribution.",
@@ -165,7 +178,12 @@
     "pruneTitle": "Prune unused volumes",
     "pruneMessage": "Remove volumes that are not used by any container?",
     "deleteTitle": "Delete volume",
-    "deleteMessage": "Delete volume \"{{name}}\"?"
+    "deleteMessage": "Delete volume \"{{name}}\"?",
+    "create": "Create volume",
+    "name": "Name",
+    "driver": "Driver",
+    "options": "Options",
+    "optionsEmpty": "No options"
   },
   "networks": {
     "empty": "No networks found in this distribution.",
@@ -173,7 +191,15 @@
     "noContainers": "No containers attached",
     "builtin": "Built-in network (cannot be removed)",
     "deleteTitle": "Delete network",
-    "deleteMessage": "Delete network \"{{name}}\"?"
+    "deleteMessage": "Delete network \"{{name}}\"?",
+    "create": "Create network",
+    "name": "Name",
+    "driver": "Driver",
+    "subnet": "Subnet (CIDR)",
+    "gateway": "Gateway",
+    "ipRange": "IP range (CIDR)",
+    "attachable": "Attachable",
+    "ipv6": "IPv6"
   },
   "logs": {
     "title": "Logs — {{name}}",
@@ -188,10 +214,33 @@
   "prune": {
     "imagesDone": "Dangling images pruned",
     "volumesDone": "Unused volumes pruned",
-    "nothing": "Nothing to remove."
+    "nothing": "Nothing to remove.",
+    "systemDone": "System pruned"
   },
   "empty": {
     "noDistroTitle": "No running WSL distribution",
     "noDistroHint": "Start a distribution with Docker installed on the main page, then come back here."
+  },
+  "console": {
+    "failed": "Could not open the container console"
+  },
+  "update": {
+    "title": "Update limits — {{name}}",
+    "immutableNote": "Ports, environment variables and mounts cannot be changed in place. Recreate the container to change them.",
+    "restart": "Restart policy",
+    "unchanged": "Leave unchanged",
+    "memorySwap": "Memory + swap limit",
+    "submit": "Apply limits"
+  },
+  "rename": {
+    "title": "Rename container — {{name}}",
+    "submit": "Rename"
+  },
+  "pull": {
+    "image": "Image",
+    "start": "Pull",
+    "cancel": "Cancel",
+    "done": "Pull finished",
+    "waiting": "Waiting for the registry…"
   }
 }

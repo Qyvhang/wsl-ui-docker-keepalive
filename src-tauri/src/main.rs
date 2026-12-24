@@ -453,7 +453,7 @@ fn main() {
                 // Only the main window follows the tray / close preference.
                 // Auxiliary windows (Docker) close normally.
                 if window.label() != "main" {
-                    docker::stop_all_stats_streams();
+                    docker::stop_all_streams();
                     docker::clear_docker_window_target();
                     return;
                 }
@@ -613,14 +613,25 @@ fn main() {
             docker::docker_container_logs,
             docker::docker_container_create,
             docker::docker_container_preview,
+            docker::docker_container_update,
+            docker::docker_container_rename,
+            docker::docker_container_console,
             docker::docker_snapshot,
             docker::docker_stats_start,
             docker::docker_stats_stop,
+            docker::docker_logs_start,
+            docker::docker_logs_stop,
             docker::docker_remove_image,
             docker::docker_prune_images,
+            docker::docker_volume_create,
             docker::docker_remove_volume,
             docker::docker_prune_volumes,
+            docker::docker_network_create,
             docker::docker_remove_network,
+            docker::docker_image_pull_start,
+            docker::docker_image_pull_stop,
+            docker::docker_system_df,
+            docker::docker_prune_system,
             docker::open_docker_window,
             docker::docker_window_target,
         ])
@@ -628,7 +639,7 @@ fn main() {
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             if let tauri::RunEvent::Exit = event {
-                docker::stop_all_stats_streams();
+                docker::stop_all_streams();
                 keepalive::release_all();
             }
         });

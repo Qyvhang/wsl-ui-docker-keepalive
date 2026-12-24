@@ -15,12 +15,15 @@ import { useNotificationStore } from "./notificationStore";
 import type {
   ContainerActionName,
   ContainerCreateSpec,
+  ContainerUpdateSpec,
   DockerContainer,
   DockerEngine,
   DockerError,
   DockerImage,
   DockerNetwork,
   DockerVolume,
+  EnvSpec,
+  NetworkCreateSpec,
 } from "../types/docker";
 
 export type DockerTab = "containers" | "images" | "volumes" | "networks";
@@ -63,6 +66,16 @@ export interface DockerStore {
   containerAction: (distro: string, id: string, action: ContainerActionName) => Promise<boolean>;
   /** One-shot write, so it takes the page lock like the other actions. */
   createContainer: (distro: string, spec: ContainerCreateSpec) => Promise<boolean>;
+  updateContainer: (distro: string, id: string, spec: ContainerUpdateSpec) => Promise<boolean>;
+  renameContainer: (distro: string, id: string, name: string) => Promise<boolean>;
+  createVolume: (
+    distro: string,
+    name: string,
+    driver?: string | null,
+    opts?: EnvSpec[],
+  ) => Promise<boolean>;
+  createNetwork: (distro: string, spec: NetworkCreateSpec) => Promise<boolean>;
+  pruneSystem: (distro: string, all: boolean, volumes: boolean) => Promise<boolean>;
   removeImage: (distro: string, id: string, force?: boolean) => Promise<boolean>;
   pruneImages: (distro: string) => Promise<boolean>;
   removeVolume: (distro: string, name: string) => Promise<boolean>;
@@ -238,6 +251,36 @@ export const useDockerStore = create<DockerStore>((set, get) => {
       perform("container:create", distro, (target) =>
         dockerService.createContainer(target, spec).then(() => undefined),
       ),
+
+    updateContainer: (distro, id, spec) =>
+      perform(`container:update:${id}`, distro, (target) =>
+        dockerService.updateContainer(target, id, spec),
+      ),
+
+    renameContainer: (distro, id, name) =>
+      perform(`container:rename:${id}`, distro, (target) =>
+        dockerService.renameContainer(target, id, name),
+      ),
+
+    createVolume: (distro, name, driver = null, opts = []) =>
+      perform("volume:create", distro, (target) =>
+        dockerService.createVolume(target, name, driver, opts).then(() => undefined),
+      ),
+
+    createNetwork: (distro, spec) =>
+      perform("network:create", distro, (target) =>
+        dockerService.createNetwork(target, spec).then(() => undefined),
+      ),
+
+    pruneSystem: (distro, all, volumes) =>
+      perform("system:prune", distro, async (target) => {
+        const output = await dockerService.pruneSystem(target, all, volumes);
+        useNotificationStore.getState().addNotification({
+          type: "success",
+          title: i18n.t("docker:prune.systemDone"),
+          message: output.trim() || i18n.t("docker:prune.nothing"),
+        });
+      }),
 
     removeImage: (distro, id, force = false) =>
       perform(`image:remove:${id}`, distro, (target) => dockerService.removeImage(target, id, force)),

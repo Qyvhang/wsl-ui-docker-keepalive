@@ -79,9 +79,120 @@ pub fn get_user_profile() -> PathBuf {
     PathBuf::from(profile)
 }
 
+/// Names that usually hold a credential.
+///
+/// Two places need this judgement and must not drift: the Docker create dialog
+/// masks such values in its command preview, and the command logger masks them
+/// before writing a debug line to the log file (which users attach to bug
+/// reports). Over-masking is acceptable — the cost is a `***` in a preview, the
+/// alternative is a token on disk.
+pub fn looks_secret(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    [
+        "PASSWORD",
+        "PASSWD",
+        "PASSPHRASE",
+        "PWD",
+        "SECRET",
+        "TOKEN",
+        "KEY",
+        "CRED",
+        "CREDENTIAL",
+        "PRIVATE",
+        "CERT",
+        "AUTH",
+        "SESSION",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
+}
+
+/// Mask secrets in a `wsl.exe` argv before it is logged.
+///
+/// Custom actions build `echo <password> | sudo -S bash -c <cmd>`, and Docker
+/// create carries `-e KEY=value` pairs, so the value position depends on the
+/// preceding flag — a per-argument filter cannot see that. Only the *value* is
+/// masked: the key stays visible, because knowing that `DB_PASSWORD` was set is
+/// not a secret and it is what makes a bug report diagnosable.
+pub fn redact_argv_for_log(args: &[&str]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut masks_next = false;
+    for arg in args {
+        if masks_next {
+            masks_next = false;
+            out.push(match arg.split_once('=') {
+                Some((key, value)) if !value.is_empty() && looks_secret(key) => {
+                    format!("{}=***", key)
+                }
+                _ => redact_secrets_for_log(arg),
+            });
+            continue;
+        }
+        masks_next = matches!(*arg, "-e" | "--env");
+        out.push(redact_secrets_for_log(arg));
+    }
+    out
+}
+
+/// Mask the sudo password in a custom action command line (GH #150).
+pub fn redact_secrets_for_log(arg: &str) -> String {
+    if let (Some(echo_pos), Some(sudo_pos)) = (arg.find("echo "), arg.find(" | sudo -S")) {
+        if echo_pos + "echo ".len() <= sudo_pos {
+            return format!("{}echo '***'{}", &arg[..echo_pos], &arg[sudo_pos..]);
+        }
+    }
+    arg.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redact_argv_masks_credential_env_values_but_keeps_the_key() {
+        let args = [
+            "-d",
+            "Ubuntu",
+            "--exec",
+            "docker",
+            "run",
+            "-e",
+            "DB_PASSWORD=hunter2",
+            "-e",
+            "APP_MODE=prod",
+            "-l",
+            "token=visible-label-value",
+        ];
+        let redacted = redact_argv_for_log(&args);
+
+        assert_eq!(redacted[5], "-e");
+        assert_eq!(redacted[6], "DB_PASSWORD=***");
+        assert_eq!(redacted[7], "-e");
+        assert_eq!(redacted[8], "APP_MODE=prod");
+        // Only the value position of an env flag is a credential candidate: a
+        // label that happens to be named `token` is not part of a K=V env pair.
+        assert_eq!(redacted[10], "token=visible-label-value");
+        assert!(!redact_argv_for_log(&args).join(" ").contains("hunter2"));
+    }
+
+    #[test]
+    fn redact_argv_still_masks_the_sudo_password_shape() {
+        let args = ["-c", "echo 'pw' | sudo -S bash -c 'id -u'"];
+        let redacted = redact_argv_for_log(&args);
+
+        assert_eq!(redacted[1], "echo '***' | sudo -S bash -c 'id -u'");
+        assert!(!redacted.join(" ").contains("'pw'"));
+    }
+
+    #[test]
+    fn looks_secret_covers_the_common_spellings() {
+        assert!(looks_secret("DB_PASSWORD"));
+        assert!(looks_secret("api_key"));
+        assert!(looks_secret("SSH_PRIVATE_KEY"));
+        assert!(looks_secret("GITHUB_TOKEN"));
+        assert!(!looks_secret("PORT"));
+        assert!(!looks_secret("LOG_LEVEL"));
+    }
 
     #[test]
     fn test_wsl_command_requests_utf8_output() {

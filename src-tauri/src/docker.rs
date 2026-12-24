@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
+use crate::utils::looks_secret;
 use crate::validation::validate_distro_name;
 use crate::wsl::executor::wsl_command::CommandOutput;
 use crate::wsl::executor::wsl_executor;
@@ -178,6 +179,95 @@ impl ContainerAction {
     }
 }
 
+// ==================== Management request types ====================
+
+/// Fields `docker update` can change on a running container. Ports, env and
+/// mounts are immutable in Docker; the UI offers "duplicate" for those.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContainerUpdateSpec {
+    #[serde(default)]
+    pub restart: Option<String>,
+    #[serde(default)]
+    pub memory: Option<String>,
+    #[serde(default)]
+    pub memory_swap: Option<String>,
+    #[serde(default)]
+    pub cpus: Option<String>,
+    #[serde(default)]
+    pub cpuset: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NetworkCreateSpec {
+    pub name: String,
+    #[serde(default)]
+    pub driver: Option<String>,
+    #[serde(default)]
+    pub subnet: Option<String>,
+    #[serde(default)]
+    pub gateway: Option<String>,
+    #[serde(default)]
+    pub ip_range: Option<String>,
+    #[serde(default)]
+    pub internal: bool,
+    #[serde(default)]
+    pub attachable: bool,
+    #[serde(default)]
+    pub ipv6: bool,
+    #[serde(default)]
+    pub labels: Vec<EnvSpec>,
+}
+
+/// One row of `docker system df`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskUsageEntry {
+    /// Stable English id the UI translates: images | containers | volumes | buildCache.
+    pub kind: String,
+    pub total: u64,
+    pub active: u64,
+    pub size: u64,
+    pub reclaimable: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerDiskUsage {
+    pub entries: Vec<DiskUsageEntry>,
+    pub total_size: u64,
+    pub total_reclaimable: u64,
+}
+
+/// Message pushed through the stats channel: a sample, or — when the stream
+/// died before producing any — a single classified error.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "type", content = "data")]
+pub enum StatsEvent {
+    Stats(DockerContainerStats),
+    Error(DockerError),
+}
+
+/// Messages of a `docker pull` stream: progress lines, a final success or
+/// the classified failure that ended the stream.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "type", content = "data")]
+pub enum PullEvent {
+    Line(String),
+    Done,
+    Error(DockerError),
+}
+
+/// Messages of a `docker logs --follow` stream (container or compose).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "type", content = "data")]
+pub enum LogsEvent {
+    Line(String),
+    Done,
+    Error(DockerError),
+}
+
 // ==================== Process plumbing ====================
 
 fn validate_distro(distro: &str) -> Result<(), DockerError> {
@@ -288,9 +378,25 @@ fn map_wsl_error(distro: &str, error: WslError) -> DockerError {
 }
 
 fn run_docker_output(distro: &str, args: &[&str]) -> Result<CommandOutput, DockerError> {
-    let output = wsl_executor()
-        .exec_program(distro, None, "docker", args)
-        .map_err(|error| map_wsl_error(distro, error))?;
+    run_docker_command(distro, args, None)
+}
+
+/// `timeout_secs` is `None` for the shared default. Pulling an image as part of a
+/// create can legitimately outlive that default, and a timeout there reads like
+/// "the form was wrong" unless the call asks for more room.
+fn run_docker_command(
+    distro: &str,
+    args: &[&str],
+    timeout_secs: Option<u64>,
+) -> Result<CommandOutput, DockerError> {
+    let output = match timeout_secs {
+        Some(secs) => wsl_executor()
+            .exec_program_with_stdin(distro, None, "docker", args, &[], false, secs)
+            .map_err(|error| map_wsl_error(distro, error))?,
+        None => wsl_executor()
+            .exec_program(distro, None, "docker", args)
+            .map_err(|error| map_wsl_error(distro, error))?,
+    };
     if !output.success {
         return Err(classify_failure(distro, &output.stderr, &output.stdout));
     }
@@ -559,9 +665,16 @@ const MAX_NETWORKS: usize = 16;
 const MAX_ALIASES: usize = 16;
 const MAX_COMMAND_WORDS: usize = 64;
 const MAX_ARGV: usize = 800;
+/// Character budget for the argv as it will be handed to `wsl.exe`. Windows
+/// caps a command line at 32,767 characters, and `+3` per element above accounts
+/// for quoting and a space, so this stays comfortably inside it.
+const MAX_ARGV_BYTES: usize = 24_000;
 const MAX_ENV_VALUE_LEN: usize = 8 * 1024;
 const MAX_PATH_LEN: usize = 4096;
 const MAX_TOKEN_LEN: usize = 1024;
+/// `docker run` may pull an image first (explicitly, or because it is not local
+/// yet), which can outlive the shared default command timeout.
+const CREATE_TIMEOUT_SECS: u64 = 600;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -817,15 +930,27 @@ fn validate_cpuset(value: &str) -> Result<(), DockerError> {
 }
 
 /// Words after `--`: the CLI stops parsing its own options there, so a leading
-/// `-` is legitimate (e.g. `sh -c`). Control characters are still refused
-/// because they cannot be what the user meant to type into a form field.
+/// `-` is legitimate (e.g. `sh -c`). An empty word is not — `docker run … -- ''`
+/// starts a container whose argv contains an empty program name, which fails at
+/// start and leaves the name reserved for the retry.
 fn validate_command_word(value: &str) -> Result<(), DockerError> {
-    let valid = value.len() <= MAX_TOKEN_LEN
+    let valid = !value.is_empty()
+        && value.len() <= MAX_TOKEN_LEN
         && !value.chars().any(|c| (c as u32) < 0x20 || (c as u32) == 0x7f);
     if !valid {
         return Err(invalid("command argument", value));
     }
     Ok(())
+}
+
+/// Docker's published-port syntax needs an IPv6 host in brackets
+/// (`[::1]:8080:80/tcp`); without them the CLI splits on the wrong colons.
+fn bracketed_ipv6(ip: &str) -> String {
+    if ip.contains(':') {
+        format!("[{}]", ip)
+    } else {
+        ip.to_string()
+    }
 }
 
 fn port_arg(port: &PortSpec) -> Result<String, DockerError> {
@@ -853,7 +978,7 @@ fn port_arg(port: &PortSpec) -> Result<String, DockerError> {
                 format!("host IP '{}' needs a host port", ip),
             ));
         }
-        out.push_str(ip);
+        out.push_str(&bracketed_ipv6(ip));
         out.push(':');
     }
     if let Some(host) = port.host_port {
@@ -866,8 +991,20 @@ fn port_arg(port: &PortSpec) -> Result<String, DockerError> {
     Ok(out)
 }
 
+/// Paths inside `--mount type=bind,source=…,target=…` are split on `,` and `=`
+/// by the CLI, so a path containing either would silently change the mount's
+/// meaning (or error out with a confusing message). Linux allows both, so the
+/// form refuses them instead of emitting something other than what it shows.
+fn validate_mount_path(value: &str, what: &str) -> Result<(), DockerError> {
+    validate_abs_path(value, what)?;
+    if value.contains(',') || value.contains('=') {
+        return Err(invalid(what, value));
+    }
+    Ok(())
+}
+
 fn mount_arg(mount: &MountSpec) -> Result<String, DockerError> {
-    validate_abs_path(&mount.target, "mount target")?;
+    validate_mount_path(mount.target.trim(), "mount target")?;
     let mut parts: Vec<String> = Vec::with_capacity(4);
     match mount.kind {
         MountKind::Bind => {
@@ -876,7 +1013,7 @@ fn mount_arg(mount: &MountSpec) -> Result<String, DockerError> {
                 .as_deref()
                 .filter(|source| !source.trim().is_empty())
                 .ok_or_else(|| invalid("bind source", ""))?;
-            validate_abs_path(source.trim(), "bind source")?;
+            validate_mount_path(source.trim(), "bind source")?;
             parts.push("type=bind".to_string());
             parts.push(format!("source={}", source.trim()));
         }
@@ -1052,6 +1189,21 @@ fn build_create_args(spec: &ContainerCreateSpec) -> Result<Vec<String>, DockerEr
             ),
         ));
     }
+    // The binding limit is not the element count but the length of the Windows
+    // command line that carries it: `CreateProcess` caps that at 32,767
+    // characters, and blowing it fails inside the spawn with an obscure OS error
+    // instead of here. Env and label values are the fields that can grow.
+    let bytes: usize = args.iter().map(|arg| arg.len() + 3).sum();
+    if bytes > MAX_ARGV_BYTES {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            format!(
+                "the form produces too much command text ({} characters, the limit is {}); move long values into a file the container reads",
+                bytes,
+                MAX_ARGV_BYTES
+            ),
+        ));
+    }
     Ok(args)
 }
 
@@ -1064,31 +1216,14 @@ enum FieldKind {
     Token,
 }
 
-/// Keys that usually hold a credential. Their values stay out of the preview so
-/// copying the command does not turn into copying a secret to a chat window.
-fn looks_secret(key: &str) -> bool {
-    let upper = key.to_ascii_uppercase();
-    [
-        "PASSWORD",
-        "PASSWD",
-        "PWD",
-        "SECRET",
-        "TOKEN",
-        "CREDENTIAL",
-        "PRIVATE",
-        "APIKEY",
-        "API_KEY",
-        "ACCESS_KEY",
-        "AUTH",
-    ]
-    .iter()
-    .any(|needle| upper.contains(needle))
-}
-
+/// Render one argv element for the preview. Bracketed IPv6 addresses and the
+/// characters Docker puts in front of them stay unquoted so the preview reads
+/// like the command users would type; everything else is quoted for display.
 fn preview_word(value: &str) -> String {
     let plain = !value.is_empty()
         && value.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '/' | ':' | '=' | '@' | '+' | ',' | '%')
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | '.' | '-' | '/' | ':' | '=' | '@' | '+' | ',' | '%' | '[' | ']')
         });
     if plain {
         return value.to_string();
@@ -1130,11 +1265,429 @@ fn preview_command(args: &[String]) -> String {
 
 fn create_container(distro: &str, spec: &ContainerCreateSpec) -> Result<String, DockerError> {
     validate_distro(distro)?;
-    ensure_distro_running(distro)?;
+    // Validate and build first: a malformed form should report the field that is
+    // wrong rather than complaining about the distribution it was aimed at.
     let args = build_create_args(spec)?;
+    ensure_distro_running(distro)?;
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    // `docker run` answers with the new container id on stdout.
+    // `docker run` may pull first — with --pull always, or simply an image that
+    // is not present yet — and the default command timeout is not enough for a
+    // real download; its failure would otherwise read like a rejected form.
+    Ok(run_docker_command(distro, &refs, Some(CREATE_TIMEOUT_SECS))?
+        .stdout
+        .trim()
+        .to_string())
+}
+
+// ==================== Container update / rename ====================
+
+/// Minimal-diff argv for `docker update`: only the fields the form actually
+/// filled in. Ports, env and mounts cannot be changed in place by Docker, so
+/// they are not part of this struct at all.
+fn build_update_args(id: &str, spec: &ContainerUpdateSpec) -> Result<Vec<String>, DockerError> {
+    validate_ref(id, "container")?;
+    let mut args: Vec<String> = vec!["update".to_string()];
+    if let Some(restart) = spec
+        .restart
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        validate_restart(restart)?;
+        args.push("--restart".into());
+        args.push(restart.to_string());
+    }
+    if let Some(memory) = spec
+        .memory
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        validate_size(memory, "memory limit")?;
+        args.push("--memory".into());
+        args.push(memory.to_string());
+    }
+    if let Some(swap) = spec
+        .memory_swap
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        // `-1` is Docker's "unlimited swap relative to memory" spelling.
+        if swap != "-1" {
+            validate_size(swap, "memory swap")?;
+        }
+        args.push("--memory-swap".into());
+        args.push(swap.to_string());
+    }
+    if let Some(cpus) = spec
+        .cpus
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        validate_cpus(cpus)?;
+        args.push("--cpus".into());
+        args.push(cpus.to_string());
+    }
+    if let Some(cpuset) = spec
+        .cpuset
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        validate_cpuset(cpuset)?;
+        args.push("--cpuset-cpus".into());
+        args.push(cpuset.to_string());
+    }
+    if args.len() == 1 {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            "no container fields were changed",
+        ));
+    }
+    args.push(id.to_string());
+    Ok(args)
+}
+
+fn update_container(
+    distro: &str,
+    id: &str,
+    spec: &ContainerUpdateSpec,
+) -> Result<(), DockerError> {
+    validate_distro(distro)?;
+    ensure_distro_running(distro)?;
+    let args = build_update_args(id, spec)?;
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_docker(distro, &refs)?;
+    Ok(())
+}
+
+fn rename_container(distro: &str, id: &str, name: &str) -> Result<(), DockerError> {
+    validate_distro(distro)?;
+    validate_ref(id, "container")?;
+    validate_container_name(name)?;
+    ensure_distro_running(distro)?;
+    run_docker(distro, &["rename", id, name])?;
+    Ok(())
+}
+
+// ==================== Volume / network creation ====================
+
+fn build_volume_create_args(
+    name: &str,
+    driver: Option<&str>,
+    opts: &[EnvSpec],
+) -> Result<Vec<String>, DockerError> {
+    validate_ref(name, "volume")?;
+    if opts.len() > MAX_LABELS {
+        return Err(too_many("volume options", MAX_LABELS));
+    }
+    let mut args: Vec<String> = vec![
+        "volume".to_string(),
+        "create".to_string(),
+        "--name".to_string(),
+        name.to_string(),
+    ];
+    if let Some(driver) = driver.map(str::trim).filter(|value| !value.is_empty()) {
+        validate_ref(driver, "volume driver")?;
+        args.push("--driver".into());
+        args.push(driver.to_string());
+    }
+    for opt in opts {
+        let key = opt.key.trim();
+        validate_label_key(key)?;
+        let value = opt.value.trim();
+        if value.len() > MAX_PATH_LEN
+            || value.starts_with('-')
+            || value.chars().any(|c| (c as u32) < 0x20 || (c as u32) == 0x7f)
+        {
+            return Err(invalid("volume option value", value));
+        }
+        args.push("-o".into());
+        args.push(format!("{}={}", key, value));
+    }
+    Ok(args)
+}
+
+fn create_volume(
+    distro: &str,
+    name: &str,
+    driver: Option<&str>,
+    opts: &[EnvSpec],
+) -> Result<String, DockerError> {
+    validate_distro(distro)?;
+    ensure_distro_running(distro)?;
+    let args = build_volume_create_args(name, driver, opts)?;
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    // `docker volume create` prints the volume name on success.
     Ok(run_docker(distro, &refs)?.trim().to_string())
+}
+
+fn validate_cidr4(value: &str, what: &str) -> Result<(), DockerError> {
+    let Some((ip, prefix)) = value.split_once('/') else {
+        return Err(invalid(what, value));
+    };
+    let address_ok = ip.parse::<std::net::Ipv4Addr>().is_ok();
+    let prefix_ok = prefix
+        .parse::<u8>()
+        .is_ok_and(|length| length <= 32);
+    if !address_ok || !prefix_ok {
+        return Err(invalid(what, value));
+    }
+    Ok(())
+}
+
+fn build_network_create_args(spec: &NetworkCreateSpec) -> Result<Vec<String>, DockerError> {
+    validate_ref(&spec.name, "network")?;
+    if spec.labels.len() > MAX_LABELS {
+        return Err(too_many("labels", MAX_LABELS));
+    }
+    let mut args: Vec<String> = vec!["network".to_string(), "create".to_string()];
+    if let Some(driver) = spec
+        .driver
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        validate_ref(driver, "network driver")?;
+        args.push("--driver".into());
+        args.push(driver.to_string());
+    }
+    if let Some(subnet) = spec
+        .subnet
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        validate_cidr4(subnet, "subnet")?;
+        args.push("--subnet".into());
+        args.push(subnet.to_string());
+    }
+    if let Some(gateway) = spec
+        .gateway
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if gateway.parse::<std::net::Ipv4Addr>().is_err() {
+            return Err(invalid("gateway", gateway));
+        }
+        args.push("--gateway".into());
+        args.push(gateway.to_string());
+    }
+    if let Some(range) = spec
+        .ip_range
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        validate_cidr4(range, "IP range")?;
+        args.push("--ip-range".into());
+        args.push(range.to_string());
+    }
+    if spec.internal {
+        args.push("--internal".into());
+    }
+    if spec.attachable {
+        args.push("--attachable".into());
+    }
+    if spec.ipv6 {
+        args.push("--ipv6".into());
+    }
+    for label in &spec.labels {
+        let key = label.key.trim();
+        validate_label_key(key)?;
+        validate_env_value(&label.value)?;
+        if label.value.contains('\n') || label.value.contains('\t') {
+            return Err(invalid("label value", &label.value));
+        }
+        args.push("--label".into());
+        args.push(format!("{}={}", key, label.value));
+    }
+    args.push(spec.name.clone());
+    Ok(args)
+}
+
+fn create_network(distro: &str, spec: &NetworkCreateSpec) -> Result<String, DockerError> {
+    validate_distro(distro)?;
+    ensure_distro_running(distro)?;
+    let args = build_network_create_args(spec)?;
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    // `docker network create` prints the new network id on success.
+    Ok(run_docker(distro, &refs)?.trim().to_string())
+}
+
+// ==================== Disk usage ====================
+
+fn disk_usage_kind(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "images" | "image" => Some("images"),
+        "containers" | "container" => Some("containers"),
+        "local volumes" | "volumes" | "volume" => Some("volumes"),
+        "build cache" | "buildcache" => Some("buildCache"),
+        _ => None,
+    }
+}
+
+/// Size strings can carry a reclaimable percentage, e.g. `11.63MB (70%)`.
+fn parse_size_with_percent(text: &str) -> u64 {
+    let head = text.split('(').next().unwrap_or(text);
+    parse_docker_size(head)
+}
+
+fn parse_docker_size_lenient(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number
+            .as_u64()
+            .or_else(|| number.as_f64().filter(|v| *v >= 0.0).map(|v| v.round() as u64)),
+        Value::String(text) => Some(parse_size_with_percent(text)),
+        _ => None,
+    }
+}
+
+fn parse_system_df_json(body: &str) -> Result<Vec<DiskUsageEntry>, DockerError> {
+    let value: Value = serde_json::from_str(body.trim()).map_err(|e| {
+        DockerError::new(
+            DockerErrorKind::Parse,
+            format!("failed to parse docker system df output: {}", e),
+        )
+    })?;
+    let items = value.as_array().ok_or_else(|| {
+        DockerError::new(
+            DockerErrorKind::Parse,
+            "docker system df output was not a JSON array",
+        )
+    })?;
+    let mut entries = Vec::new();
+    for item in items {
+        // `--format json` emits the CLI template fields: Type / TotalCount /
+        // Active / Size / Reclaimable (the last two are human strings).
+        let kind_raw = item
+            .get("Type")
+            .or_else(|| item.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let Some(kind) = disk_usage_kind(kind_raw) else {
+            continue;
+        };
+        let total = item
+            .get("TotalCount")
+            .or_else(|| item.get("totalCount"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let active = item
+            .get("Active")
+            .or_else(|| item.get("active"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let size = item
+            .get("Size")
+            .or_else(|| item.get("size"))
+            .and_then(parse_docker_size_lenient)
+            .unwrap_or(0);
+        let reclaimable = item
+            .get("Reclaimable")
+            .or_else(|| item.get("reclaimable"))
+            .and_then(parse_docker_size_lenient)
+            .unwrap_or(0);
+        entries.push(DiskUsageEntry {
+            kind: kind.to_string(),
+            total,
+            active,
+            size,
+            reclaimable,
+        });
+    }
+    Ok(entries)
+}
+
+fn strip_prefix_ci<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &value[prefix.len()..])
+}
+
+fn parse_system_df_table(body: &str) -> Result<Vec<DiskUsageEntry>, DockerError> {
+    let mut entries = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.to_ascii_uppercase().starts_with("TYPE") {
+            continue;
+        }
+        let (kind, rest) = if let Some(rest) = strip_prefix_ci(trimmed, "local volumes") {
+            ("volumes", rest)
+        } else if let Some(rest) = strip_prefix_ci(trimmed, "build cache") {
+            ("buildCache", rest)
+        } else if let Some(rest) = strip_prefix_ci(trimmed, "images") {
+            ("images", rest)
+        } else if let Some(rest) = strip_prefix_ci(trimmed, "containers") {
+            ("containers", rest)
+        } else {
+            continue;
+        };
+        let parts: Vec<&str> = rest.split_whitespace().collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let total = parts[0].parse::<u64>().unwrap_or(0);
+        let active = parts[1].parse::<u64>().unwrap_or(0);
+        entries.push(DiskUsageEntry {
+            kind: kind.to_string(),
+            total,
+            active,
+            size: parse_docker_size(parts[2]),
+            reclaimable: parse_size_with_percent(&parts[3..].join(" ")),
+        });
+    }
+    if entries.is_empty() {
+        return Err(DockerError::new(
+            DockerErrorKind::Parse,
+            "could not read the docker system df table",
+        ));
+    }
+    Ok(entries)
+}
+
+fn system_df(distro: &str) -> Result<DockerDiskUsage, DockerError> {
+    validate_distro(distro)?;
+    ensure_distro_running(distro)?;
+    // Current CLIs support `--format json`; older ones (and any parse quirk)
+    // fall back to the table parser.
+    let entries = match run_docker(distro, &["system", "df", "--format", "json"]) {
+        Ok(body) => match parse_system_df_json(&body) {
+            Ok(entries) if !entries.is_empty() => entries,
+            _ => {
+                let table = run_docker(distro, &["system", "df"])?;
+                parse_system_df_table(&table)?
+            }
+        },
+        Err(_) => {
+            let table = run_docker(distro, &["system", "df"])?;
+            parse_system_df_table(&table)?
+        }
+    };
+    let total_size = entries.iter().map(|entry| entry.size).sum();
+    let total_reclaimable = entries.iter().map(|entry| entry.reclaimable).sum();
+    Ok(DockerDiskUsage {
+        entries,
+        total_size,
+        total_reclaimable,
+    })
+}
+
+fn prune_system(distro: &str, all: bool, volumes: bool) -> Result<String, DockerError> {
+    validate_distro(distro)?;
+    ensure_distro_running(distro)?;
+    let mut args: Vec<&str> = vec!["system", "prune"];
+    if all {
+        args.push("-a");
+    }
+    if volumes {
+        args.push("--volumes");
+    }
+    args.push("-f");
+    run_docker(distro, &args)
 }
 
 /// Keep the newest `MAX_LOG_BYTES` bytes. Docker logs are chronological, so the
@@ -1947,12 +2500,45 @@ fn load_snapshot(distro: &str) -> Result<DockerSnapshot, DockerError> {
     parse_snapshot(distro, &output.stdout)
 }
 
-// ==================== Live stats stream ====================
+// ==================== Long-lived streams ====================
 
-/// One long-lived `docker stats` process per distro: Docker pushes a sample
-/// about once per second, so there is no sampling CLI to restart and no
-/// second of startup latency per refresh.
-struct StatsStream {
+/// Streams are keyed by the kind of output they carry and the distribution
+/// they run in, so one distribution can hold a stats stream, an image pull
+/// and a log follow at the same time without reaping each other.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct StreamKey {
+    kind: &'static str,
+    distro: String,
+}
+
+/// A container can print one enormous line (`docker logs` does not wrap), and a
+/// follow stream would push it whole through IPC into the DOM, where the
+/// line-count ring cap cannot help: the retained line is the oversized one.
+/// Truncate per line, on a character boundary.
+const MAX_STREAM_LINE: usize = 8 * 1024;
+
+fn cap_stream_line(line: String) -> String {
+    if line.len() <= MAX_STREAM_LINE {
+        return line;
+    }
+    let mut end = MAX_STREAM_LINE;
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut capped = line[..end].to_string();
+    capped.push_str("… (line truncated)");
+    capped
+}
+
+fn stream_key(kind: &'static str, distro: &str) -> StreamKey {    StreamKey {
+        kind,
+        distro: distro.to_string(),
+    }
+}
+
+/// One long-lived child process a frontend session owns: `docker stats`, an
+/// image pull, or a log follow.
+struct StreamHandle {
     /// Frontend-provided session id of the start request that owns this
     /// process; stop requests name the session they cancel.
     session: u64,
@@ -1963,47 +2549,45 @@ struct StatsStream {
     child: std::process::Child,
 }
 
-/// Message pushed through the stats channel: a sample or, when the stream
-/// died before producing any, a single classified error.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase", tag = "type", content = "data")]
-pub enum StatsEvent {
-    Stats(DockerContainerStats),
-    Error(DockerError),
-}
-
 #[derive(Default)]
-struct StatsHub {
-    streams: HashMap<String, StatsStream>,
-    /// Sessions with a start that has entered `docker_stats_start` but has not
-    /// registered or failed yet. A stop only records a cancellation while its
-    /// session is pending here, so stops for dead or already-registered
-    /// streams leave nothing behind that could suppress a reused id later.
-    pending: HashMap<String, HashSet<u64>>,
+struct StreamHub {
+    streams: HashMap<StreamKey, StreamHandle>,
+    /// Sessions with a start that has entered its spawn but has not registered
+    /// or failed yet. A stop only records a cancellation while its session is
+    /// pending here, so stops for dead or already-registered streams leave
+    /// nothing behind that could suppress a reused id later.
+    pending: HashMap<StreamKey, HashSet<u64>>,
     /// Sessions whose stop raced a pending start; the late start consumes its
     /// exact entry at registration and discards itself. Entries are also
     /// removed when their start fails before registering, so this map cannot
     /// accumulate stale ids.
-    cancelled: HashMap<String, HashSet<u64>>,
-    /// Bumped by `stop_all_stats_streams` (Docker window / app exit); a start
-    /// that captured an older value belongs to a closed window and never
-    /// registers.
+    cancelled: HashMap<StreamKey, HashSet<u64>>,
+    /// Bumped by `stop_all_streams` (Docker window / app exit); a start that
+    /// captured an older value belongs to a closed window and never registers.
     epoch: u64,
 }
 
-static STATS_HUB: LazyLock<Mutex<StatsHub>> = LazyLock::new(|| Mutex::new(StatsHub::default()));
-static STATS_GENERATION: AtomicU64 = AtomicU64::new(0);
+static STREAM_HUB: LazyLock<Mutex<StreamHub>> = LazyLock::new(|| Mutex::new(StreamHub::default()));
+static STREAM_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-fn lock_hub() -> std::sync::MutexGuard<'static, StatsHub> {
-    STATS_HUB.lock().unwrap_or_else(|e| e.into_inner())
+fn lock_hub() -> std::sync::MutexGuard<'static, StreamHub> {
+    STREAM_HUB.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn next_generation() -> u64 {
+    STREAM_GENERATION.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+fn current_epoch() -> u64 {
+    lock_hub().epoch
 }
 
 /// Removes the pending marker (and any cancellation recorded while this start
-/// was in flight) on every exit path of `docker_stats_start`, so a failed or
+/// was in flight) on every exit path of a stream start, so a failed or
 /// discarded spawn can never leak a cancellation that suppresses a future
 /// stream reusing the session id.
 struct StartGuard {
-    distro: String,
+    key: StreamKey,
     session: u64,
     /// Cleared once the stream is registered; until then the guard owns the
     /// child and kills it on drop.
@@ -2014,14 +2598,14 @@ struct StartGuard {
 impl StartGuard {
     /// Marks the start as pending *before* any slow work so a stop that races
     /// the spawn can record a cancellation for it.
-    fn begin(distro: String, session: u64) -> Self {
+    fn begin(key: StreamKey, session: u64) -> Self {
         lock_hub()
             .pending
-            .entry(distro.clone())
+            .entry(key.clone())
             .or_default()
             .insert(session);
         Self {
-            distro,
+            key,
             session,
             registered: false,
             child: None,
@@ -2032,27 +2616,27 @@ impl StartGuard {
     /// refuse to supersede a newer session, and take ownership of the child on
     /// success. Returns `Some(replaced)` when this start became the current
     /// stream, `None` when it must discard itself (the guard kills the child).
-    fn register(&mut self, generation: u64, epoch: u64) -> Option<Option<StatsStream>> {
+    fn register(&mut self, generation: u64, epoch: u64) -> Option<Option<StreamHandle>> {
         let mut hub = lock_hub();
         let stale_window = hub.epoch != epoch;
         let was_cancelled = hub
             .cancelled
-            .get_mut(&self.distro)
+            .get_mut(&self.key)
             .is_some_and(|sessions| sessions.remove(&self.session));
         if stale_window || was_cancelled {
             return None;
         }
-        if let Some(existing) = hub.streams.get(&self.distro) {
-            // A newer frontend session already owns the distro: this spawn is
-            // the stale racer and must not replace it.
+        if let Some(existing) = hub.streams.get(&self.key) {
+            // A newer frontend session already holds this stream: this spawn
+            // is the stale racer and must not replace it.
             if existing.session > self.session {
                 return None;
             }
         }
         let child = self.child.take()?;
         let replaced = hub.streams.insert(
-            self.distro.clone(),
-            StatsStream {
+            self.key.clone(),
+            StreamHandle {
                 session: self.session,
                 generation,
                 child,
@@ -2066,13 +2650,13 @@ impl StartGuard {
 impl Drop for StartGuard {
     fn drop(&mut self) {
         let mut hub = lock_hub();
-        if let Some(sessions) = hub.pending.get_mut(&self.distro) {
+        if let Some(sessions) = hub.pending.get_mut(&self.key) {
             sessions.remove(&self.session);
         }
         if !self.registered {
             // The start never became the current stream: also forget any
             // cancellation recorded for it.
-            if let Some(sessions) = hub.cancelled.get_mut(&self.distro) {
+            if let Some(sessions) = hub.cancelled.get_mut(&self.key) {
                 sessions.remove(&self.session);
             }
             if let Some(child) = self.child.take() {
@@ -2088,26 +2672,39 @@ fn kill_child(mut child: std::process::Child) {
     let _ = child.wait();
 }
 
+/// Takes our own registration back, keyed on the spawn generation so a reused
+/// session id can never make a stale reader reap a newer stream.
+fn take_stream_if_current(key: &StreamKey, generation: u64) -> Option<StreamHandle> {
+    let mut hub = lock_hub();
+    if hub
+        .streams
+        .get(key)
+        .map(|stream| stream.generation)
+        == Some(generation)
+    {
+        hub.streams.remove(key)
+    } else {
+        None
+    }
+}
+
 /// Stop the stream owned by `session`. A stop for an older session leaves the
 /// newer stream alone; a stop that arrives while its start is still spawning
 /// records the cancellation (only then, so nothing stale accumulates) and the
 /// late start discards itself.
-fn stop_stats_stream(distro: &str, session: u64) {
+fn stop_stream(key: &StreamKey, session: u64) {
     let stream = {
         let mut hub = lock_hub();
-        let current = hub.streams.get(distro).map(|stream| stream.session);
+        let current = hub.streams.get(key).map(|stream| stream.session);
         if current == Some(session) {
-            hub.streams.remove(distro)
+            hub.streams.remove(key)
         } else {
             if hub
                 .pending
-                .get(distro)
+                .get(key)
                 .is_some_and(|sessions| sessions.contains(&session))
             {
-                hub.cancelled
-                    .entry(distro.to_string())
-                    .or_default()
-                    .insert(session);
+                hub.cancelled.entry(key.clone()).or_default().insert(session);
             }
             None
         }
@@ -2119,7 +2716,7 @@ fn stop_stats_stream(distro: &str, session: u64) {
 
 /// Kill every stream (app exit or Docker window close) and reject starts that
 /// were still spawning when the window went away.
-pub fn stop_all_stats_streams() {
+pub fn stop_all_streams() {
     let streams = {
         let mut hub = lock_hub();
         hub.epoch = hub.epoch.wrapping_add(1);
@@ -2130,6 +2727,33 @@ pub fn stop_all_stats_streams() {
     for (_, stream) in streams {
         kill_child(stream.child);
     }
+}
+
+/// Runs `program args...` inside a distribution as argv for `wsl.exe`, with
+/// stdio piped for a long-lived reader. Nothing here is interpreted by a shell.
+fn spawn_stream_child(
+    distro: &str,
+    as_root: bool,
+    program: &str,
+    args: &[String],
+) -> Result<std::process::Child, DockerError> {
+    let wsl_path = crate::settings::get_executable_paths().wsl;
+    let mut command = crate::utils::wsl_command(&wsl_path);
+    command.arg("-d").arg(distro);
+    if as_root {
+        command.arg("-u").arg("root");
+    }
+    command.arg("--exec").arg(program).args(args);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command.spawn().map_err(|error| {
+        DockerError::new(
+            DockerErrorKind::Wsl,
+            format!("failed to start {} in '{}': {}", program, distro, error),
+        )
+    })
 }
 
 // ==================== Tauri commands ====================
@@ -2328,28 +2952,17 @@ pub async fn docker_stats_start(
 
         // Mark the start pending before any slow work; the guard owns the
         // child from spawn on and kills it if registration never happens.
-        let mut guard = StartGuard::begin(distro.clone(), session);
+        let key = stream_key("stats", &distro);
+        let mut guard = StartGuard::begin(key.clone(), session);
         // Capture the window epoch before the slow spawn so a shutdown that
         // happens while we spawn makes the registration below discard itself.
-        let epoch = lock_hub().epoch;
+        let epoch = current_epoch();
 
-        let wsl_path = crate::settings::get_executable_paths().wsl;
-        let mut command = crate::utils::wsl_command(&wsl_path);
-        command
-            .arg("-d")
-            .arg(&distro)
-            .arg("--exec")
-            .arg("docker")
-            .args(["stats", "--no-trunc", "--format", "{{json .}}"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|error| {
-            DockerError::new(
-                DockerErrorKind::Wsl,
-                format!("failed to start docker stats in '{}': {}", distro, error),
-            )
-        })?;
+        let args: Vec<String> = ["stats", "--no-trunc", "--format", "{{json .}}"]
+            .iter()
+            .map(|arg| arg.to_string())
+            .collect();
+        let mut child = spawn_stream_child(&distro, false, "docker", &args)?;
         let stdout = child.stdout.take();
         // Collect stderr so a stream that dies before its first sample can
         // report why instead of silently yielding no numbers.
@@ -2371,10 +2984,10 @@ pub async fn docker_stats_start(
             })
         });
 
-        let generation = STATS_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+        let generation = next_generation();
         // Register only if this start still owns the window, its exact session
         // was not cancelled by a racing stop, and no newer session already
-        // holds the distro. Discarded starts kill their child via the guard.
+        // holds the stream. Discarded starts kill their child via the guard.
         match guard.register(generation, epoch) {
             Some(replaced) => {
                 if let Some(old) = replaced {
@@ -2404,19 +3017,7 @@ pub async fn docker_stats_start(
             // The channel may have closed while the process is still alive,
             // so kill it before waiting instead of blocking on an endless
             // stream.
-            let leftover = {
-                let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
-                if hub
-                    .streams
-                    .get(&stream_distro)
-                    .map(|stream| stream.generation)
-                    == Some(generation)
-                {
-                    hub.streams.remove(&stream_distro)
-                } else {
-                    None
-                }
-            };
+            let leftover = take_stream_if_current(&key, generation);
             let owned_reap = leftover.is_some();
             if let Some(stream) = leftover {
                 kill_child(stream.child);
@@ -2454,7 +3055,375 @@ pub async fn docker_stats_start(
 #[tauri::command]
 pub fn docker_stats_stop(distro: String, session: u64) -> Result<(), DockerError> {
     validate_distro(&distro)?;
-    stop_stats_stream(&distro, session);
+    stop_stream(&stream_key("stats", &distro), session);
+    Ok(())
+}
+
+// ==================== Container update / rename ====================
+
+#[tauri::command]
+pub async fn docker_container_update(
+    distro: String,
+    id: String,
+    spec: ContainerUpdateSpec,
+) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || update_container(&distro, &id, &spec))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_container_rename(
+    distro: String,
+    id: String,
+    name: String,
+) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || rename_container(&distro, &id, &name))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+// ==================== Volume / network creation ====================
+
+#[tauri::command]
+pub async fn docker_volume_create(
+    distro: String,
+    name: String,
+    driver: Option<String>,
+    opts: Option<Vec<EnvSpec>>,
+) -> Result<String, DockerError> {
+    validate_distro(&distro)?;
+    let opts = opts.unwrap_or_default();
+    tokio::task::spawn_blocking(move || create_volume(&distro, &name, driver.as_deref(), &opts))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_network_create(
+    distro: String,
+    spec: NetworkCreateSpec,
+) -> Result<String, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || create_network(&distro, &spec))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+// ==================== Disk usage ====================
+
+#[tauri::command]
+pub async fn docker_system_df(distro: String) -> Result<DockerDiskUsage, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || system_df(&distro))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn docker_prune_system(
+    distro: String,
+    all: bool,
+    volumes: bool,
+) -> Result<String, DockerError> {
+    validate_distro(&distro)?;
+    tokio::task::spawn_blocking(move || prune_system(&distro, all, volumes))
+        .await
+        .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+// ==================== Container console ====================
+
+/// Open a console inside a running container by handing `docker exec -it` to
+/// the user's terminal. The container id and the shell name are validated
+/// before they are joined into the shell line the terminal runs.
+#[tauri::command]
+pub async fn docker_container_console(
+    distro: String,
+    id: String,
+    shell: Option<String>,
+) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    validate_ref(&id, "container")?;
+    let shell = match shell.as_deref().map(str::trim).unwrap_or("") {
+        "" => "sh",
+        value @ ("sh" | "bash" | "zsh" | "fish") => value,
+        other => {
+            return Err(DockerError::new(
+                DockerErrorKind::InvalidArgument,
+                format!("unsupported shell: {}", other),
+            ))
+        }
+    };
+    let command = format!("docker exec -it {} {}", id, shell);
+    let terminal_command = crate::settings::get_settings().terminal_command;
+    tokio::task::spawn_blocking(move || {
+        crate::wsl::WslService::open_terminal_with_command(
+            &distro,
+            None,
+            &command,
+            &terminal_command,
+        )
+        .map_err(|error| map_wsl_error(&distro, error))
+    })
+    .await
+    .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+// ==================== Image pull stream ====================
+
+fn wait_child(mut child: std::process::Child) -> bool {
+    child.wait().map(|status| status.success()).unwrap_or(false)
+}
+
+#[tauri::command]
+pub async fn docker_image_pull_start(
+    distro: String,
+    image: String,
+    session: u64,
+    on_event: tauri::ipc::Channel<PullEvent>,
+) -> Result<(), DockerError> {
+    tokio::task::spawn_blocking(move || -> Result<(), DockerError> {
+        validate_distro(&distro)?;
+        validate_image_ref(&image)?;
+        if session == 0 {
+            return Err(DockerError::new(
+                DockerErrorKind::InvalidArgument,
+                "pull session id must be positive",
+            ));
+        }
+        ensure_distro_running(&distro)?;
+
+        let key = stream_key("pull", &distro);
+        let mut guard = StartGuard::begin(key.clone(), session);
+        let epoch = current_epoch();
+
+        // `docker pull` has no `--progress` flag (the CLI reference lists only
+        // `-a`, `--platform` and `-q`), so passing one would fail the whole pull.
+        // Layer progress is printed to stderr when stdout is a pipe, and the
+        // digest/status lines land on stdout on some versions, so both pipes are
+        // forwarded to the channel and neither is assumed to carry data.
+        let args: Vec<String> = vec!["pull".to_string(), image.clone()];
+        let mut child = spawn_stream_child(&distro, false, "docker", &args)?;
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        guard.child = Some(child);
+
+        let collected = Arc::new(Mutex::new(String::new()));
+        let mut readers = Vec::new();
+        if let Some(stderr) = stderr {
+            let sink = Arc::clone(&collected);
+            let events = on_event.clone();
+            readers.push(std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stderr).lines() {
+                    let Ok(line) = line else { break };
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    {
+                        let mut text = sink.lock().unwrap_or_else(|e| e.into_inner());
+                        if text.len() < 32 * 1024 {
+                            text.push_str(&line);
+                            text.push('\n');
+                        }
+                    }
+                    let _ = events.send(PullEvent::Line(cap_stream_line(line)));
+                }
+            }));
+        }
+        if let Some(stdout) = stdout {
+            let events = on_event.clone();
+            readers.push(std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let _ = events.send(PullEvent::Line(cap_stream_line(line)));
+                }
+            }));
+        }
+
+        let generation = next_generation();
+        match guard.register(generation, epoch) {
+            Some(replaced) => {
+                if let Some(old) = replaced {
+                    kill_child(old.child);
+                }
+            }
+            None => return Ok(()),
+        }
+
+        let stream_distro = distro.clone();
+        std::thread::spawn(move || {
+            for reader in readers {
+                let _ = reader.join();
+            }
+            // A stopped or superseded stream sends nothing: whoever stopped it
+            // owns the outcome.
+            let Some(stream) = take_stream_if_current(&key, generation) else {
+                return;
+            };
+            if wait_child(stream.child) {
+                let _ = on_event.send(PullEvent::Done);
+            } else {
+                let message = collected
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let error = classify_failure(&stream_distro, &message, "");
+                let _ = on_event.send(PullEvent::Error(error));
+            }
+        });
+
+        Ok(())
+    })
+    .await
+    .map_err(|error| DockerError::new(DockerErrorKind::CommandFailed, error.to_string()))?
+}
+
+#[tauri::command]
+pub fn docker_image_pull_stop(distro: String, session: u64) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    stop_stream(&stream_key("pull", &distro), session);
+    Ok(())
+}
+
+// ==================== Log follow stream ====================
+
+fn validate_log_tail(tail: Option<usize>) -> Result<String, DockerError> {
+    let tail = tail.unwrap_or(DEFAULT_LOG_TAIL);
+    if tail == 0 || tail > MAX_LOG_TAIL {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            format!("log tail must be between 1 and {}", MAX_LOG_TAIL),
+        ));
+    }
+    Ok(tail.to_string())
+}
+
+/// Shared reader for `docker logs --follow` (container) and `compose logs`
+/// (stack). Both stream through the "logs" slot of the stream hub.
+fn run_log_stream(
+    distro: &str,
+    program: &str,
+    args: &[String],
+    session: u64,
+    on_event: tauri::ipc::Channel<LogsEvent>,
+) -> Result<(), DockerError> {
+    if session == 0 {
+        return Err(DockerError::new(
+            DockerErrorKind::InvalidArgument,
+            "logs session id must be positive",
+        ));
+    }
+    ensure_distro_running(distro)?;
+
+    let key = stream_key("logs", distro);
+    let mut guard = StartGuard::begin(key.clone(), session);
+    let epoch = current_epoch();
+
+    let mut child = spawn_stream_child(distro, false, program, args)?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    guard.child = Some(child);
+
+    let collected = Arc::new(Mutex::new(String::new()));
+    let mut readers = Vec::new();
+    if let Some(stderr) = stderr {
+        let sink = Arc::clone(&collected);
+        let events = on_event.clone();
+        readers.push(std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                {
+                    let mut text = sink.lock().unwrap_or_else(|e| e.into_inner());
+                    if text.len() < 32 * 1024 {
+                        text.push_str(&line);
+                        text.push('\n');
+                    }
+                }
+                let _ = events.send(LogsEvent::Line(cap_stream_line(line)));
+            }
+        }));
+    }
+    if let Some(stdout) = stdout {
+        let events = on_event.clone();
+        readers.push(std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                let _ = events.send(LogsEvent::Line(cap_stream_line(line)));
+            }
+        }));
+    }
+
+    let generation = next_generation();
+    match guard.register(generation, epoch) {
+        Some(replaced) => {
+            if let Some(old) = replaced {
+                kill_child(old.child);
+            }
+        }
+        None => return Ok(()),
+    }
+
+    let stream_distro = distro.to_string();
+    std::thread::spawn(move || {
+        for reader in readers {
+            let _ = reader.join();
+        }
+        let Some(stream) = take_stream_if_current(&key, generation) else {
+            return;
+        };
+        if wait_child(stream.child) {
+            let _ = on_event.send(LogsEvent::Done);
+        } else {
+            let message = collected.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !message.trim().is_empty() {
+                let _ = on_event.send(LogsEvent::Error(classify_failure(
+                    &stream_distro,
+                    &message,
+                    "",
+                )));
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn docker_logs_start(
+    distro: String,
+    id: String,
+    tail: Option<usize>,
+    session: u64,
+    on_event: tauri::ipc::Channel<LogsEvent>,
+) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    validate_ref(&id, "container")?;
+    let tail = validate_log_tail(tail)?;
+    tokio::task::spawn_blocking(move || {
+        let args: Vec<String> = vec![
+            "logs".to_string(),
+            "--follow".to_string(),
+            "--timestamps".to_string(),
+            "--tail".to_string(),
+            tail,
+            id,
+        ];
+        run_log_stream(&distro, "docker", &args, session, on_event)
+    })
+    .await
+    .map_err(|e| DockerError::new(DockerErrorKind::CommandFailed, e.to_string()))?
+}
+
+#[tauri::command]
+pub fn docker_logs_stop(distro: String, session: u64) -> Result<(), DockerError> {
+    validate_distro(&distro)?;
+    stop_stream(&stream_key("logs", &distro), session);
     Ok(())
 }
 
@@ -3075,36 +4044,37 @@ mod tests {
     #[test]
     fn cancelled_session_never_outlives_its_start() {
         let distro = "guard-lifecycle-distro";
+        let key = stream_key("stats", distro);
         // A stop for a session that is neither the live stream nor a pending
         // start records nothing, so a reused id cannot be permanently
         // suppressed by a stale cancellation.
-        stop_stats_stream(distro, 12345);
+        stop_stream(&key, 12345);
         assert!(lock_hub()
             .cancelled
-            .get(distro)
+            .get(&key)
             .map_or(true, |s| s.is_empty()));
 
         // A stop that races a pending start records the cancellation, and the
         // unregistered start's guard then clears it on drop.
-        let guard = StartGuard::begin(distro.to_string(), 60);
+        let guard = StartGuard::begin(key.clone(), 60);
         assert!(lock_hub()
             .pending
-            .get(distro)
+            .get(&key)
             .is_some_and(|s| s.contains(&60)));
-        stop_stats_stream(distro, 60);
+        stop_stream(&key, 60);
         assert!(lock_hub()
             .cancelled
-            .get(distro)
+            .get(&key)
             .is_some_and(|s| s.contains(&60)));
         drop(guard);
         let hub = lock_hub();
         assert!(hub
             .pending
-            .get(distro)
+            .get(&key)
             .map_or(true, |s| s.is_empty()));
         assert!(hub
             .cancelled
-            .get(distro)
+            .get(&key)
             .map_or(true, |s| s.is_empty()));
     }
 
@@ -3426,4 +4396,208 @@ mod tests {
         assert!(preview.contains("'echo a b'"));
         assert!(args.iter().any(|a| a == "echo a b"));
     }
+
+    #[test]
+    fn update_args_emit_only_the_changed_fields() {
+        let spec = ContainerUpdateSpec {
+            restart: None,
+            memory: Some("512m".to_string()),
+            memory_swap: None,
+            cpus: Some("1.5".to_string()),
+            cpuset: None,
+        };
+        let args = build_update_args("web", &spec).unwrap();
+        assert_eq!(
+            args,
+            vec!["update", "--memory", "512m", "--cpus", "1.5", "web"]
+        );
+
+        let empty = ContainerUpdateSpec::default();
+        assert_eq!(
+            build_update_args("web", &empty).unwrap_err().kind,
+            DockerErrorKind::InvalidArgument
+        );
+        let bad = ContainerUpdateSpec {
+            cpus: Some("-2".into()),
+            ..Default::default()
+        };
+        assert!(build_update_args("web", &bad).is_err());
+        let bad_id = ContainerUpdateSpec {
+            restart: Some("always".into()),
+            ..Default::default()
+        };
+        assert!(build_update_args("--all", &bad_id).is_err());
+    }
+
+    #[test]
+    fn network_create_validates_cidr_and_names() {
+        let spec = NetworkCreateSpec {
+            name: "app-net".to_string(),
+            driver: Some("bridge".to_string()),
+            subnet: Some("172.28.0.0/16".to_string()),
+            gateway: Some("172.28.0.1".to_string()),
+            ip_range: Some("172.28.5.0/24".to_string()),
+            internal: false,
+            attachable: true,
+            ipv6: false,
+            labels: vec![EnvSpec {
+                key: "app".to_string(),
+                value: "web".to_string(),
+            }],
+        };
+        let args = build_network_create_args(&spec).unwrap();
+        assert_eq!(&args[..2], ["network", "create"]);
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--subnet", "172.28.0.0/16"]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--gateway", "172.28.0.1"]));
+        assert!(args.iter().any(|arg| arg == "--attachable"));
+        assert_eq!(args.last().map(String::as_str), Some("app-net"));
+
+        let bad_subnet = NetworkCreateSpec {
+            name: "x".into(),
+            subnet: Some("999.1.1.0/16".into()),
+            ..Default::default()
+        };
+        assert!(build_network_create_args(&bad_subnet).is_err());
+        let bad_name = NetworkCreateSpec {
+            name: "--rm".into(),
+            ..Default::default()
+        };
+        assert!(build_network_create_args(&bad_name).is_err());
+    }
+
+    #[test]
+    fn volume_create_args_build_and_reject_option_values() {
+        let opts = vec![EnvSpec {
+            key: "type".into(),
+            value: "nfs".into(),
+        }];
+        let args = build_volume_create_args("data", Some("local"), &opts).unwrap();
+        assert_eq!(
+            args,
+            vec![
+                "volume", "create", "--name", "data", "--driver", "local", "-o", "type=nfs"
+            ]
+        );
+        let bad = EnvSpec {
+            key: "type".into(),
+            value: "--x".into(),
+        };
+        assert!(build_volume_create_args("data", None, &[bad]).is_err());
+        assert!(build_volume_create_args("--rm", None, &[]).is_err());
+    }
+
+    #[test]
+    fn system_df_parses_json_and_table() {
+        let json = r#"[
+          {"Type":"Images","TotalCount":5,"Active":2,"Size":"16.43MB","Reclaimable":"11.63MB (70%)"},
+          {"Type":"Containers","TotalCount":2,"Active":1,"Size":"212B","Reclaimable":"0B (0%)"},
+          {"Type":"Local Volumes","TotalCount":1,"Active":1,"Size":"36B","Reclaimable":"0B (0%)"},
+          {"Type":"Build Cache","TotalCount":3,"Active":0,"Size":"1.5kB","Reclaimable":"1.5kB (100%)"}
+        ]"#;
+        let entries = parse_system_df_json(json).unwrap();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].kind, "images");
+        assert_eq!(entries[0].total, 5);
+        assert_eq!(entries[0].active, 2);
+        assert_eq!(entries[0].reclaimable, 11_630_000);
+        assert_eq!(entries[3].kind, "buildCache");
+
+        let table = "TYPE                TOTAL               ACTIVE              SIZE                RECLAIMABLE\nImages              5                   2                   16.43MB             11.63MB (70%)\nContainers          2                   0                   212B                212B (100%)\nLocal Volumes       2                   1                   36B                 0B (0%)\n";
+        let entries = parse_system_df_table(table).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[2].kind, "volumes");
+        assert_eq!(entries[0].size, 16_430_000);
+        assert_eq!(entries[0].reclaimable, 11_630_000);
+    }
+
+    #[test]
+    fn pull_and_logs_events_serialize_with_tag_and_content() {
+        let done = serde_json::to_value(PullEvent::Done).unwrap();
+        assert_eq!(done["type"], "done");
+        let line = serde_json::to_value(PullEvent::Line("layer: ok".into())).unwrap();
+        assert_eq!(line["type"], "line");
+        assert_eq!(line["data"], "layer: ok");
+        let err = serde_json::to_value(LogsEvent::Error(DockerError::new(
+            DockerErrorKind::Timeout,
+            "slow",
+        )))
+        .unwrap();
+        assert_eq!(err["type"], "error");
+        assert_eq!(err["data"]["kind"], "timeout");
+    }
+
+    #[test]
+    fn create_args_bracket_ipv6_hosts_and_refuse_ambiguous_mount_paths() {
+        let mut spec = test_spec();
+        spec.ports = vec![port(80, Some(8080), Some("::1"), None)];
+
+        let args = build_create_args(&spec).expect("ipv6 host should be accepted");
+        assert!(
+            args.iter().any(|a| a == "[::1]:8080:80/tcp"),
+            "docker needs an IPv6 host in brackets: {:?}",
+            args
+        );
+
+        // `,` and `=` are the separators inside a --mount value; a path holding
+        // one would silently mean something else than the preview shows.
+        for (what, source, target) in [
+            ("comma in source", "/srv/a,b", "/x"),
+            ("equals in target", "/srv/a", "/x=y"),
+        ] {
+            let mut spec = test_spec();
+            spec.mounts = vec![bind(source, target, MountKind::Bind)];
+            let error = build_create_args(&spec)
+                .err()
+                .unwrap_or_else(|| panic!("{} must be rejected", what));
+            assert_eq!(error.kind, DockerErrorKind::InvalidArgument, "{}", what);
+        }
+    }
+
+    #[test]
+    fn create_args_refuse_empty_command_words() {
+        // An empty element after `--` yields a container that cannot start and
+        // still occupies the requested name, so the retry fails on a conflict.
+        let mut spec = test_spec();
+        spec.command = vec![String::new()];
+
+        let error = build_create_args(&spec).expect_err("empty command word must be rejected");
+        assert_eq!(error.kind, DockerErrorKind::InvalidArgument);
+    }
+
+    #[test]
+    fn create_args_bound_the_command_text_not_only_the_element_count() {
+        // 128 env entries stay inside the element cap, so only a byte budget
+        // catches the case that breaks the Windows command-line limit.
+        let mut spec = test_spec();
+        spec.env = (0..MAX_ENV)
+            .map(|index| EnvSpec {
+                key: format!("VAR_{}", index),
+                value: "x".repeat(200),
+            })
+            .collect();
+
+        let error = build_create_args(&spec).expect_err("oversized command text must be refused");
+        assert_eq!(error.kind, DockerErrorKind::InvalidArgument);
+        assert!(error.message.contains("characters"), "{}", error.message);
+    }
+
+    #[test]
+    fn stream_lines_are_capped_on_character_boundaries() {
+        assert_eq!(cap_stream_line("short".to_string()), "short");
+
+        let capped = cap_stream_line("x".repeat(MAX_STREAM_LINE + 100));
+        assert!(capped.len() < MAX_STREAM_LINE + 40);
+        assert!(capped.ends_with("… (line truncated)"));
+
+        // A multibyte character must not be cut in half (`is_char_boundary`
+        // panics on a mid-character index, so a wrong split fails this test).
+        let capped = cap_stream_line("é".repeat(MAX_STREAM_LINE));
+        assert!(capped.ends_with("… (line truncated)"));
+        assert!(std::str::from_utf8(capped.as_bytes()).is_ok());
+    }
+
 }

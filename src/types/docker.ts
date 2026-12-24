@@ -163,3 +163,52 @@ export interface ContainerCreateSpec {
   publishAll: boolean;
   pullAlways: boolean;
 }
+
+// ==================== Container management ====================
+
+/** Fields `docker update` can change; ports, env and mounts are immutable. */
+export interface ContainerUpdateSpec {
+  restart?: string | null;
+  memory?: string | null;
+  memorySwap?: string | null;
+  cpus?: string | null;
+  cpuset?: string | null;
+}
+
+export interface NetworkCreateSpec {
+  name: string;
+  driver?: string | null;
+  subnet?: string | null;
+  gateway?: string | null;
+  ipRange?: string | null;
+  internal: boolean;
+  attachable: boolean;
+  ipv6: boolean;
+  labels: EnvSpec[];
+}
+
+export interface DiskUsageEntry {
+  /** images | containers | volumes | buildCache */
+  kind: string;
+  total: number;
+  active: number;
+  size: number;
+  reclaimable: number;
+}
+
+export interface DockerDiskUsage {
+  entries: DiskUsageEntry[];
+  totalSize: number;
+  totalReclaimable: number;
+}
+
+export type PullEvent =
+  | { type: "line"; data: string }
+  | { type: "done" }
+  | { type: "error"; data: DockerError };
+
+export type LogsEvent =
+  | { type: "line"; data: string }
+  | { type: "done" }
+  | { type: "error"; data: DockerError };
+

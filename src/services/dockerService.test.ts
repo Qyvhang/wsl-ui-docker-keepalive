@@ -48,4 +48,19 @@ describe("normalizeDockerError", () => {
       message: "boom",
     });
   });
+
+  it("reports an argument serde rejection as an invalid argument", () => {
+    // Tauri hands these back verbatim when a spec field has the wrong shape,
+    // e.g. a non-integer container port; the user must not be sent to the daemon.
+    expect(
+      normalizeDockerError("invalid type: floating point `1.5`, expected u16 at line 1 column 42"),
+    ).toEqual({
+      kind: "invalidArgument",
+      message: "invalid type: floating point `1.5`, expected u16 at line 1 column 42",
+    });
+    expect(normalizeDockerError("unknown field `hostProt`, expected `hostPort`")).toEqual({
+      kind: "invalidArgument",
+      message: "unknown field `hostProt`, expected `hostPort`",
+    });
+  });
 });

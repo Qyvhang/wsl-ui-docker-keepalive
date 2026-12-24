@@ -108,7 +108,16 @@
     "preview": "معاينة الأمر",
     "previewPending": "جارٍ التحقق من الأمر…",
     "previewNote": "تُولَّد من نفس الشيفرة المنفذة، لذا تُحجب القيم التي تشبه بيانات الاعتماد.",
-    "submit": "إنشاء حاوية"
+    "submit": "إنشاء حاوية",
+    "networkNew": "New network",
+    "networkNewBadge": "new",
+    "networkAdd": "Add",
+    "networkNewHint": "Networks that do not exist yet are created before the container starts.",
+    "imageSuggestPlaceholder": "Pick from local images…",
+    "privilegedHint": "يمنح الحاوية وصولًا مباشرًا إلى أجهزة المضيف ومعظم قدرات النواة.",
+    "busy": "توجد عملية Docker أخرى قيد التنفيذ.",
+    "creating": "جارٍ الإنشاء…",
+    "portInvalid": "أدخل رقم منفذ صحيح حتى 65535."
   },
   "tab": {
     "containers": "الحاويات",
@@ -130,7 +139,10 @@
     "restart": "إعادة التشغيل",
     "logs": "السجلات",
     "delete": "حذف",
-    "unpause": "استئناف"
+    "unpause": "استئناف",
+    "console": "Console",
+    "update": "Update limits",
+    "rename": "Rename"
   },
   "stats": {
     "cpu": "CPU",
@@ -157,7 +169,8 @@
     "pruneMessage": "هل تريد إزالة جميع الصور المعلّقة (غير الموسومة)؟",
     "deleteTitle": "حذف الصورة",
     "deleteMessage": "هل تريد حذف الصورة \"{{name}}\"؟",
-    "deleteAllTags": "ستُزال جميع وسوم هذه الصورة عند حذفها."
+    "deleteAllTags": "ستُزال جميع وسوم هذه الصورة عند حذفها.",
+    "pull": "Pull image"
   },
   "volumes": {
     "empty": "لم يتم العثور على وحدات تخزين في هذه التوزيعة.",
@@ -165,7 +178,12 @@
     "pruneTitle": "إزالة وحدات التخزين غير المستخدمة",
     "pruneMessage": "هل تريد إزالة وحدات التخزين التي لا تستخدمها أي حاوية؟",
     "deleteTitle": "حذف وحدة التخزين",
-    "deleteMessage": "هل تريد حذف وحدة التخزين \"{{name}}\"؟"
+    "deleteMessage": "هل تريد حذف وحدة التخزين \"{{name}}\"؟",
+    "create": "Create volume",
+    "name": "Name",
+    "driver": "Driver",
+    "options": "Options",
+    "optionsEmpty": "No options"
   },
   "networks": {
     "empty": "لم يتم العثور على شبكات في هذه التوزيعة.",
@@ -173,7 +191,15 @@
     "noContainers": "لا توجد حاويات متصلة",
     "builtin": "شبكة مدمجة (لا يمكن إزالتها)",
     "deleteTitle": "حذف الشبكة",
-    "deleteMessage": "هل تريد حذف الشبكة \"{{name}}\"؟"
+    "deleteMessage": "هل تريد حذف الشبكة \"{{name}}\"؟",
+    "create": "Create network",
+    "name": "Name",
+    "driver": "Driver",
+    "subnet": "Subnet (CIDR)",
+    "gateway": "Gateway",
+    "ipRange": "IP range (CIDR)",
+    "attachable": "Attachable",
+    "ipv6": "IPv6"
   },
   "logs": {
     "title": "السجلات — {{name}}",
@@ -188,10 +214,33 @@
   "prune": {
     "imagesDone": "تمت إزالة الصور المعلّقة",
     "volumesDone": "تمت إزالة وحدات التخزين غير المستخدمة",
-    "nothing": "لا يوجد شيء لإزالته."
+    "nothing": "لا يوجد شيء لإزالته.",
+    "systemDone": "System pruned"
   },
   "empty": {
     "noDistroTitle": "لا توجد توزيعة WSL قيد التشغيل",
     "noDistroHint": "ابدأ توزيعة مثبّت عليها Docker من الصفحة الرئيسية، ثم عد إلى هنا."
+  },
+  "console": {
+    "failed": "Could not open the container console"
+  },
+  "update": {
+    "title": "Update limits — {{name}}",
+    "immutableNote": "Ports, environment variables and mounts cannot be changed in place. Recreate the container to change them.",
+    "restart": "Restart policy",
+    "unchanged": "Leave unchanged",
+    "memorySwap": "Memory + swap limit",
+    "submit": "Apply limits"
+  },
+  "rename": {
+    "title": "Rename container — {{name}}",
+    "submit": "Rename"
+  },
+  "pull": {
+    "image": "Image",
+    "start": "Pull",
+    "cancel": "Cancel",
+    "done": "Pull finished",
+    "waiting": "Waiting for the registry…"
   }
 }

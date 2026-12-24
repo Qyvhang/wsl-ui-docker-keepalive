@@ -108,7 +108,16 @@
     "preview": "命令预览",
     "previewPending": "正在校验命令……",
     "previewNote": "预览由执行命令的同一套代码生成,因此看起来像凭据的值会被隐藏。",
-    "submit": "创建容器"
+    "submit": "创建容器",
+    "networkNew": "新建网络",
+    "networkNewBadge": "新建",
+    "networkAdd": "添加",
+    "networkNewHint": "尚未存在的网络会在容器启动前自动创建。",
+    "imageSuggestPlaceholder": "从本地镜像选择…",
+    "privilegedHint": "会让容器直接访问宿主机设备和大部分内核能力。",
+    "busy": "仍有其他 Docker 操作在进行中。",
+    "creating": "正在创建……",
+    "portInvalid": "请输入不超过 65535 的整数端口号。"
   },
   "tab": {
     "containers": "容器",
@@ -130,7 +139,10 @@
     "restart": "重启",
     "logs": "日志",
     "delete": "删除",
-    "unpause": "继续运行"
+    "unpause": "继续运行",
+    "console": "终端",
+    "update": "修改限制",
+    "rename": "重命名"
   },
   "stats": {
     "cpu": "CPU",
@@ -157,7 +169,8 @@
     "pruneMessage": "删除所有悬空（无标签）镜像？",
     "deleteTitle": "删除镜像",
     "deleteMessage": "确定删除镜像“{{name}}”吗？",
-    "deleteAllTags": "删除该镜像时会一并移除它的全部标签。"
+    "deleteAllTags": "删除该镜像时会一并移除它的全部标签。",
+    "pull": "拉取镜像"
   },
   "volumes": {
     "empty": "该发行版中没有数据卷。",
@@ -165,7 +178,12 @@
     "pruneTitle": "清理未使用数据卷",
     "pruneMessage": "删除没有被任何容器使用的数据卷？",
     "deleteTitle": "删除数据卷",
-    "deleteMessage": "确定删除数据卷“{{name}}”吗？"
+    "deleteMessage": "确定删除数据卷“{{name}}”吗？",
+    "create": "创建数据卷",
+    "name": "名称",
+    "driver": "驱动",
+    "options": "选项",
+    "optionsEmpty": "没有选项"
   },
   "networks": {
     "empty": "该发行版中没有网络。",
@@ -173,7 +191,15 @@
     "noContainers": "没有连接的容器",
     "builtin": "内置网络（不可删除）",
     "deleteTitle": "删除网络",
-    "deleteMessage": "确定删除网络“{{name}}”吗？"
+    "deleteMessage": "确定删除网络“{{name}}”吗？",
+    "create": "创建网络",
+    "name": "名称",
+    "driver": "驱动",
+    "subnet": "子网 (CIDR)",
+    "gateway": "网关",
+    "ipRange": "IP 范围 (CIDR)",
+    "attachable": "可附加",
+    "ipv6": "IPv6"
   },
   "logs": {
     "title": "日志 — {{name}}",
@@ -188,10 +214,33 @@
   "prune": {
     "imagesDone": "已清理悬空镜像",
     "volumesDone": "已清理未使用数据卷",
-    "nothing": "没有可清理的内容。"
+    "nothing": "没有可清理的内容。",
+    "systemDone": "已清理系统"
   },
   "empty": {
     "noDistroTitle": "没有正在运行的 WSL 发行版",
     "noDistroHint": "请先在主页启动一个已安装 Docker 的发行版，然后回到这里。"
+  },
+  "console": {
+    "failed": "无法打开容器终端"
+  },
+  "update": {
+    "title": "修改限制 — {{name}}",
+    "immutableNote": "端口、环境变量和挂载无法原地修改，需要重新创建容器。",
+    "restart": "重启策略",
+    "unchanged": "保持不变",
+    "memorySwap": "内存 + 交换区上限",
+    "submit": "应用限制"
+  },
+  "rename": {
+    "title": "重命名容器 — {{name}}",
+    "submit": "重命名"
+  },
+  "pull": {
+    "image": "镜像",
+    "start": "拉取",
+    "cancel": "取消",
+    "done": "拉取完成",
+    "waiting": "等待镜像仓库响应…"
   }
 }

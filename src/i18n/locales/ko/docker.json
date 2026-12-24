@@ -108,7 +108,16 @@
     "preview": "명령 미리보기",
     "previewPending": "명령 확인 중…",
     "previewNote": "실행과 같은 코드가 만들므로 자격증명처럼 보이는 값은 가려집니다.",
-    "submit": "컨테이너 만들기"
+    "submit": "컨테이너 만들기",
+    "networkNew": "New network",
+    "networkNewBadge": "new",
+    "networkAdd": "Add",
+    "networkNewHint": "Networks that do not exist yet are created before the container starts.",
+    "imageSuggestPlaceholder": "Pick from local images…",
+    "privilegedHint": "컨테이너에 호스트 장치와 대부분의 커널 권한을 직접 허용합니다.",
+    "busy": "다른 Docker 작업이 아직 실행 중입니다.",
+    "creating": "생성 중…",
+    "portInvalid": "65535 이하의 정수 포트를 입력하세요."
   },
   "tab": {
     "containers": "컨테이너",
@@ -130,7 +139,10 @@
     "restart": "다시 시작",
     "logs": "로그",
     "delete": "삭제",
-    "unpause": "재개"
+    "unpause": "재개",
+    "console": "Console",
+    "update": "Update limits",
+    "rename": "Rename"
   },
   "stats": {
     "cpu": "CPU",
@@ -157,7 +169,8 @@
     "pruneMessage": "모든 댕글링(태그 없는) 이미지를 제거할까요?",
     "deleteTitle": "이미지 삭제",
     "deleteMessage": "이미지 \"{{name}}\"을(를) 삭제할까요?",
-    "deleteAllTags": "이 이미지를 삭제하면 이 이미지의 모든 태그가 제거됩니다."
+    "deleteAllTags": "이 이미지를 삭제하면 이 이미지의 모든 태그가 제거됩니다.",
+    "pull": "Pull image"
   },
   "volumes": {
     "empty": "이 배포판에서 볼륨을 찾을 수 없습니다.",
@@ -165,7 +178,12 @@
     "pruneTitle": "미사용 볼륨 정리",
     "pruneMessage": "어떤 컨테이너에서도 사용하지 않는 볼륨을 제거할까요?",
     "deleteTitle": "볼륨 삭제",
-    "deleteMessage": "볼륨 \"{{name}}\"을(를) 삭제할까요?"
+    "deleteMessage": "볼륨 \"{{name}}\"을(를) 삭제할까요?",
+    "create": "Create volume",
+    "name": "Name",
+    "driver": "Driver",
+    "options": "Options",
+    "optionsEmpty": "No options"
   },
   "networks": {
     "empty": "이 배포판에서 네트워크를 찾을 수 없습니다.",
@@ -173,7 +191,15 @@
     "noContainers": "연결된 컨테이너 없음",
     "builtin": "기본 제공 네트워크(제거할 수 없음)",
     "deleteTitle": "네트워크 삭제",
-    "deleteMessage": "네트워크 \"{{name}}\"을(를) 삭제할까요?"
+    "deleteMessage": "네트워크 \"{{name}}\"을(를) 삭제할까요?",
+    "create": "Create network",
+    "name": "Name",
+    "driver": "Driver",
+    "subnet": "Subnet (CIDR)",
+    "gateway": "Gateway",
+    "ipRange": "IP range (CIDR)",
+    "attachable": "Attachable",
+    "ipv6": "IPv6"
   },
   "logs": {
     "title": "로그 — {{name}}",
@@ -188,10 +214,33 @@
   "prune": {
     "imagesDone": "댕글링 이미지를 정리했습니다",
     "volumesDone": "미사용 볼륨을 정리했습니다",
-    "nothing": "제거할 항목이 없습니다."
+    "nothing": "제거할 항목이 없습니다.",
+    "systemDone": "System pruned"
   },
   "empty": {
     "noDistroTitle": "실행 중인 WSL 배포판이 없습니다",
     "noDistroHint": "메인 페이지에서 Docker가 설치된 배포판을 시작한 후 여기로 돌아오세요."
+  },
+  "console": {
+    "failed": "Could not open the container console"
+  },
+  "update": {
+    "title": "Update limits — {{name}}",
+    "immutableNote": "Ports, environment variables and mounts cannot be changed in place. Recreate the container to change them.",
+    "restart": "Restart policy",
+    "unchanged": "Leave unchanged",
+    "memorySwap": "Memory + swap limit",
+    "submit": "Apply limits"
+  },
+  "rename": {
+    "title": "Rename container — {{name}}",
+    "submit": "Rename"
+  },
+  "pull": {
+    "image": "Image",
+    "start": "Pull",
+    "cancel": "Cancel",
+    "done": "Pull finished",
+    "waiting": "Waiting for the registry…"
   }
 }

@@ -108,7 +108,16 @@
     "preview": "कमांड पूर्वावलोकन",
     "previewPending": "कमांड जाँचा जा रहा है…",
     "previewNote": "यह उसी कोड से बनता है जो कमांड चलाता है, इसलिए क्रेडेंशियल जैसे मान छिपाए जाते हैं।",
-    "submit": "कंटेनर बनाएँ"
+    "submit": "कंटेनर बनाएँ",
+    "networkNew": "New network",
+    "networkNewBadge": "new",
+    "networkAdd": "Add",
+    "networkNewHint": "Networks that do not exist yet are created before the container starts.",
+    "imageSuggestPlaceholder": "Pick from local images…",
+    "privilegedHint": "कंटेनर को होस्ट उपकरणों और ज़्यादातर kernel capabilities तक सीधा पहुँच देता है।",
+    "busy": "अभी कोई अन्य Docker ऑपरेशन चल रहा है।",
+    "creating": "बनाया जा रहा है…",
+    "portInvalid": "65535 तक एक पूर्ण संख्या वाला पोर्ट दर्ज करें।"
   },
   "tab": {
     "containers": "कंटेनर",
@@ -130,7 +139,10 @@
     "restart": "रीस्टार्ट करें",
     "logs": "लॉग",
     "delete": "हटाएँ",
-    "unpause": "जारी रखें"
+    "unpause": "जारी रखें",
+    "console": "Console",
+    "update": "Update limits",
+    "rename": "Rename"
   },
   "stats": {
     "cpu": "CPU",
@@ -157,7 +169,8 @@
     "pruneMessage": "सभी डैंगलिंग (बिना टैग वाली) इमेज हटाएँ?",
     "deleteTitle": "इमेज हटाएँ",
     "deleteMessage": "इमेज \"{{name}}\" हटाएँ?",
-    "deleteAllTags": "जब आप इस इमेज को डिलीट करेंगे, तो इसके सभी टैग हटा दिए जाएँगे।"
+    "deleteAllTags": "जब आप इस इमेज को डिलीट करेंगे, तो इसके सभी टैग हटा दिए जाएँगे।",
+    "pull": "Pull image"
   },
   "volumes": {
     "empty": "इस डिस्ट्रिब्यूशन में कोई वॉल्यूम नहीं मिला।",
@@ -165,7 +178,12 @@
     "pruneTitle": "अप्रयुक्त वॉल्यूम साफ़ करें",
     "pruneMessage": "वे वॉल्यूम हटाएँ जो किसी भी कंटेनर द्वारा उपयोग नहीं किए जा रहे?",
     "deleteTitle": "वॉल्यूम हटाएँ",
-    "deleteMessage": "वॉल्यूम \"{{name}}\" हटाएँ?"
+    "deleteMessage": "वॉल्यूम \"{{name}}\" हटाएँ?",
+    "create": "Create volume",
+    "name": "Name",
+    "driver": "Driver",
+    "options": "Options",
+    "optionsEmpty": "No options"
   },
   "networks": {
     "empty": "इस डिस्ट्रिब्यूशन में कोई नेटवर्क नहीं मिला।",
@@ -173,7 +191,15 @@
     "noContainers": "कोई कंटेनर संलग्न नहीं",
     "builtin": "अंतर्निहित नेटवर्क (हटाया नहीं जा सकता)",
     "deleteTitle": "नेटवर्क हटाएँ",
-    "deleteMessage": "नेटवर्क \"{{name}}\" हटाएँ?"
+    "deleteMessage": "नेटवर्क \"{{name}}\" हटाएँ?",
+    "create": "Create network",
+    "name": "Name",
+    "driver": "Driver",
+    "subnet": "Subnet (CIDR)",
+    "gateway": "Gateway",
+    "ipRange": "IP range (CIDR)",
+    "attachable": "Attachable",
+    "ipv6": "IPv6"
   },
   "logs": {
     "title": "लॉग — {{name}}",
@@ -188,10 +214,33 @@
   "prune": {
     "imagesDone": "डैंगलिंग इमेज साफ़ की गईं",
     "volumesDone": "अप्रयुक्त वॉल्यूम साफ़ किए गए",
-    "nothing": "हटाने के लिए कुछ नहीं।"
+    "nothing": "हटाने के लिए कुछ नहीं।",
+    "systemDone": "System pruned"
   },
   "empty": {
     "noDistroTitle": "कोई चल रहा WSL डिस्ट्रिब्यूशन नहीं",
     "noDistroHint": "मुख्य पृष्ठ पर Docker इंस्टॉल वाला डिस्ट्रिब्यूशन शुरू करें, फिर यहाँ वापस आएँ।"
+  },
+  "console": {
+    "failed": "Could not open the container console"
+  },
+  "update": {
+    "title": "Update limits — {{name}}",
+    "immutableNote": "Ports, environment variables and mounts cannot be changed in place. Recreate the container to change them.",
+    "restart": "Restart policy",
+    "unchanged": "Leave unchanged",
+    "memorySwap": "Memory + swap limit",
+    "submit": "Apply limits"
+  },
+  "rename": {
+    "title": "Rename container — {{name}}",
+    "submit": "Rename"
+  },
+  "pull": {
+    "image": "Image",
+    "start": "Pull",
+    "cancel": "Cancel",
+    "done": "Pull finished",
+    "waiting": "Waiting for the registry…"
   }
 }

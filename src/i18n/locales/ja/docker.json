@@ -108,7 +108,16 @@
     "preview": "コマンドプレビュー",
     "previewPending": "コマンドを検証中…",
     "previewNote": "実行と同じコードが生成しているため、認証情報らしき値は伏せられます。",
-    "submit": "コンテナを作成"
+    "submit": "コンテナを作成",
+    "networkNew": "New network",
+    "networkNewBadge": "new",
+    "networkAdd": "Add",
+    "networkNewHint": "Networks that do not exist yet are created before the container starts.",
+    "imageSuggestPlaceholder": "Pick from local images…",
+    "privilegedHint": "コンテナにホストのデバイスと大多数のカーネルケイパビリティへの直接アクセスを許可します。",
+    "busy": "他の Docker 操作がまだ実行中です。",
+    "creating": "作成中…",
+    "portInvalid": "65535 以下の整数のポート番号を入力してください。"
   },
   "tab": {
     "containers": "コンテナ",
@@ -130,7 +139,10 @@
     "restart": "再起動",
     "logs": "ログ",
     "delete": "削除",
-    "unpause": "再開"
+    "unpause": "再開",
+    "console": "Console",
+    "update": "Update limits",
+    "rename": "Rename"
   },
   "stats": {
     "cpu": "CPU",
@@ -157,7 +169,8 @@
     "pruneMessage": "すべてのダングリング (タグなし) イメージを削除しますか？",
     "deleteTitle": "イメージを削除",
     "deleteMessage": "イメージ \"{{name}}\" を削除しますか？",
-    "deleteAllTags": "このイメージを削除すると、このイメージのすべてのタグも削除されます。"
+    "deleteAllTags": "このイメージを削除すると、このイメージのすべてのタグも削除されます。",
+    "pull": "Pull image"
   },
   "volumes": {
     "empty": "このディストリビューションにボリュームは見つかりません。",
@@ -165,7 +178,12 @@
     "pruneTitle": "未使用ボリュームを削除",
     "pruneMessage": "どのコンテナにも使用されていないボリュームを削除しますか？",
     "deleteTitle": "ボリュームを削除",
-    "deleteMessage": "ボリューム \"{{name}}\" を削除しますか？"
+    "deleteMessage": "ボリューム \"{{name}}\" を削除しますか？",
+    "create": "Create volume",
+    "name": "Name",
+    "driver": "Driver",
+    "options": "Options",
+    "optionsEmpty": "No options"
   },
   "networks": {
     "empty": "このディストリビューションにネットワークは見つかりません。",
@@ -173,7 +191,15 @@
     "noContainers": "接続されているコンテナなし",
     "builtin": "組み込みネットワーク (削除できません)",
     "deleteTitle": "ネットワークを削除",
-    "deleteMessage": "ネットワーク \"{{name}}\" を削除しますか？"
+    "deleteMessage": "ネットワーク \"{{name}}\" を削除しますか？",
+    "create": "Create network",
+    "name": "Name",
+    "driver": "Driver",
+    "subnet": "Subnet (CIDR)",
+    "gateway": "Gateway",
+    "ipRange": "IP range (CIDR)",
+    "attachable": "Attachable",
+    "ipv6": "IPv6"
   },
   "logs": {
     "title": "ログ — {{name}}",
@@ -188,10 +214,33 @@
   "prune": {
     "imagesDone": "ダングリングイメージを削除しました",
     "volumesDone": "未使用ボリュームを削除しました",
-    "nothing": "削除するものはありません。"
+    "nothing": "削除するものはありません。",
+    "systemDone": "System pruned"
   },
   "empty": {
     "noDistroTitle": "実行中の WSL ディストリビューションがありません",
     "noDistroHint": "メインページで Docker がインストールされているディストリビューションを起動してから、ここに戻ってください。"
+  },
+  "console": {
+    "failed": "Could not open the container console"
+  },
+  "update": {
+    "title": "Update limits — {{name}}",
+    "immutableNote": "Ports, environment variables and mounts cannot be changed in place. Recreate the container to change them.",
+    "restart": "Restart policy",
+    "unchanged": "Leave unchanged",
+    "memorySwap": "Memory + swap limit",
+    "submit": "Apply limits"
+  },
+  "rename": {
+    "title": "Rename container — {{name}}",
+    "submit": "Rename"
+  },
+  "pull": {
+    "image": "Image",
+    "start": "Pull",
+    "cancel": "Cancel",
+    "done": "Pull finished",
+    "waiting": "Waiting for the registry…"
   }
 }
