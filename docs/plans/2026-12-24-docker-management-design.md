@@ -519,3 +519,13 @@ Greptile answered the new form with seven findings, and every one of them was th
 Two things came out of the fixes themselves. A **refused write must return the input text**, not `String(doc)`: re-printing a parsed document changes whitespace even when nothing was edited — an inline list comes back as `[ a, b ]` — so "no change" has to short-circuit before the stringifier. That was found because a guard test failed on `[web.local]` re-spacing rather than on the aliases going missing. And the guard lives in the **model** as well as the UI: `rewriteSection` checks the section as it is in the file at write time, so no caller can lose data by forgetting to consult `conflicts`.
 
 Nine new model tests (one per finding, plus round-trips for the two formatters), verified by mutation: allowing lossy section writes fails exactly the three "refuses to…" tests. 929 vitest tests pass, `tsc --noEmit` clean.
+
+## 28. The fix for one mode bug caused another (2026-12-24)
+
+§27's first finding was that switching Form ↔ JSON discarded the JSON edit. Re-parsing on every text change fixed that, and it exposed the invalid state *while typing*: `if (model.error) return <different tree>` meant the first character that broke the file — deleting a closing quote, exactly what someone does to fix one — unmounted the textarea and mounted a different one, so the caret was lost and the repair could not be typed.
+
+There is now one `<textarea>` element, always mounted at the same position in the same parent, and the warning is a sibling rendered above it. A conditional early return is the shape to avoid whenever the two branches contain the same input; `mode === "json" || model.error` is a render condition, not a second component.
+
+Test: focus the JSON editor, type until it is invalid, assert `document.activeElement` is still that element and still holds the text. Verified by mutation — restoring the early return fails that test (and two others).
+
+Greptile's next review round is the one that reported this, on the commit that fixed the previous one. That is the loop working: each round's findings are about code the last round could not see.

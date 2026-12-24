@@ -87,26 +87,33 @@ function EngineConfigEditor({
     (key) => !model.knownPresent.includes(key) || model.preserved.includes(key),
   );
 
-  if (model.error) {
-    return (
-      <div className="space-y-2">
-        <p className="rounded-md border border-theme-status-warning/40 bg-theme-status-warning/10 px-3 py-2 text-xs text-theme-text-secondary">
-          {t("engineConfig.invalidJson")}
-        </p>
-        <textarea
-          className="min-h-[30vh] w-full resize-y rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] leading-relaxed text-theme-text-secondary focus:outline-none focus:border-theme-border-accent"
-          spellCheck={false}
-          value={text}
-          disabled={disabled}
-          onChange={(event) => changeText(event.target.value)}
-          data-testid="docker-engine-config-editor"
-        />
-      </div>
-    );
-  }
+  /**
+   * One textarea, mounted whether the JSON is valid or not. Rendering a separate editor
+   * for the broken case — as this did — replaces the element the moment a quote is
+   * deleted, and the caret goes with it: you could not type the closing character,
+   * because typing it moved you out of the field you were typing in.
+   */
+  const editor = (
+    <textarea
+      className="min-h-[30vh] w-full resize-y rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] leading-relaxed text-theme-text-secondary focus:outline-none focus:border-theme-border-accent"
+      spellCheck={false}
+      value={text}
+      disabled={disabled}
+      onChange={(event) => changeText(event.target.value)}
+      data-testid="docker-engine-config-editor"
+    />
+  );
 
   return (
     <div className="space-y-3">
+      {model.error && (
+        <p
+          className="rounded-md border border-theme-status-warning/40 bg-theme-status-warning/10 px-3 py-2 text-xs text-theme-text-secondary"
+          data-testid="docker-engine-invalid"
+        >
+          {t("engineConfig.invalidJson")}
+        </p>
+      )}
       <div className="flex items-center gap-1">
         {(["form", "json"] as const).map((option) => (
           <button
@@ -145,15 +152,8 @@ function EngineConfigEditor({
         </p>
       )}
 
-      {mode === "json" ? (
-        <textarea
-          className="min-h-[30vh] w-full resize-y rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] leading-relaxed text-theme-text-secondary focus:outline-none focus:border-theme-border-accent"
-          spellCheck={false}
-          value={text}
-          disabled={disabled}
-          onChange={(event) => changeText(event.target.value)}
-          data-testid="docker-engine-config-editor"
-        />
+      {mode === "json" || model.error ? (
+        editor
       ) : (
         <div className="space-y-4">
           <StringListField

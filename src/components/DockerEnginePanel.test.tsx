@@ -111,18 +111,33 @@ describe("DockerEnginePanel form view", () => {
 
     fireEvent.change(await editor(), { target: { value: '{"data-root": ' } });
 
-    // The form is not shown for a file it cannot read back: no tabs, no fields, just the
-    // message and the text — otherwise the fields would be built from the last good parse.
-    expect(await screen.findByText(/not valid JSON/)).toBeInTheDocument();
-    expect(screen.queryByTestId("docker-engine-mode-form")).not.toBeInTheDocument();
+    // The form is not shown for a file it cannot read back: no fields built from the last
+    // good parse, just the message and the text.
+    expect(await screen.findByTestId("docker-engine-invalid")).toBeInTheDocument();
     expect(screen.queryByLabelText("Data root")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByTestId("docker-engine-config-editor"), {
       target: { value: '{"data-root":"/srv/docker"}' },
     });
-    expect(await screen.findByTestId("docker-engine-mode-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("docker-engine-invalid")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("docker-engine-mode-form"));
     expect(screen.getByLabelText("Data root")).toHaveValue("/srv/docker");
+  });
+
+  it("keeps the caret where the JSON turns invalid", async () => {
+    // The unparseable case used to render its own textarea, so the first character that
+    // broke the file swapped the element out from under the user: you could not type the
+    // closing quote, because typing it moved you out of the field you were typing in.
+    vi.mocked(dockerService.engineConfigGet).mockResolvedValue('{"data-root":"/var/lib/docker"}\n');
+    render(<DockerEnginePanel distro="Ubuntu" containers={[]} busy={false} />);
+
+    const area = await editor();
+    area.focus();
+    fireEvent.change(area, { target: { value: '{"data-root": ' } });
+
+    expect(document.activeElement).toBe(area);
+    expect(area).toHaveValue('{"data-root": ');
+    expect(screen.getByTestId("docker-engine-invalid")).toBeInTheDocument();
   });
 
   it("will not offer to edit a value it cannot model", async () => {
