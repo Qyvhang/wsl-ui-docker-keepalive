@@ -155,7 +155,32 @@ describe("parseFindings", () => {
     expect(titles).toEqual(["Reader leaks a child process"]);
   });
 
-  it("lists a finding once when it appears in both sections, keeping the fuller text", () => {
+  it("keeps same-title findings that point at different code", () => {
+    // Merging on the title alone would keep the longer explanation and drop the
+    // other issue, which is the loss this whole mechanism exists to prevent.
+    const body = [
+      "## Findings",
+      "",
+      "**P2 — Missing guard** (`src/store/dockerStore.ts:120`)",
+      "The refresh writes state after a distro switch.",
+      "",
+      "**P2 — Missing guard** (`src-tauri/src/docker.rs:3470`)",
+      "The reader ignores a dead channel.",
+      "",
+      "**P2 — Missing guard** (`src/components/DockerPage.tsx:524-530`)",
+      "A third one at another line of another file.",
+    ].join("\n");
+    const findings = parseFindings(body);
+    expect(findings).toHaveLength(3);
+    const text = findings.map((finding) => finding.text).join("\n");
+    expect(text).toContain("dockerStore.ts:120");
+    expect(text).toContain("dead channel");
+    expect(text).toContain("another line of another file");
+    // Every heading was identical, so identity had to come from the citation.
+    expect(new Set(findings.map((finding) => finding.title)).size).toBe(1);
+  });
+
+  it("merges copies whose title and citation match, keeping the fuller text", () => {
     const body = [
       "## Findings",
       "",
@@ -171,6 +196,7 @@ describe("parseFindings", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0].text).toContain("considerably longer");
   });
+
 });
 
 describe("partitionCarried", () => {

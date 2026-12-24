@@ -106,8 +106,14 @@ const FINDING_START = /^\s*(?:[-*]\s*)?\*\*\s*P[123]\b[^—–\n]*[—–]+\s*(.
  * The whole body is scanned rather than one `## Findings` section: the carried
  * block is appended *after* the model's own sections, and a section-based scan
  * would miss it — a finding would survive exactly one round, which is the failure
- * this exists to prevent. Headings are deduplicated by title because a carried
- * finding appears in both the previous and the current section.
+ * this exists to prevent.
+ *
+ * Copies are de-duplicated by title **and cited location**, not by title alone. Two
+ * distinct findings can carry the same heading while pointing at different files, or
+ * at different lines of one file; merging those on the title would keep the longer
+ * explanation and silently drop the other issue, which is the loss this function
+ * exists to avoid. When the title and the locations do match, it is the same finding
+ * appearing in both sections, and the fuller text wins.
  */
 export function parseFindings(body) {
   if (!body) return [];
@@ -126,18 +132,22 @@ export function parseFindings(body) {
     }
     i = j - 1;
     const text = collected.join("\n").trim();
-    const key = title.toLowerCase();
+    const key = findingIdentity(title, text);
     const previous = seen.get(key);
     if (previous === undefined) {
       seen.set(key, findings.length);
       findings.push({ title, text });
     } else if (text.length > findings[previous].text.length) {
-      // Keep the fullest copy: the carried version carries the original detail,
-      // the model's restatement is often shorter.
       findings[previous] = { title, text };
     }
   }
   return findings;
+}
+
+/** Title plus every cited `path:line`, so same-heading findings stay separate. */
+export function findingIdentity(title, text) {
+  const locations = [...new Set(citedLocations(text))].sort();
+  return `${title.toLowerCase().replace(/\s+/g, " ").trim()} :: ${locations.join(", ")}`;
 }
 
 /**
@@ -178,13 +188,23 @@ export function uncarriedFindings(prior, newReview) {
 
 /** File paths a review mentions, used to fetch their current content for re-audit. */
 export function citedPaths(body) {
-  const found = new Set();
-  const re = /[A-Za-z0-9_.@/-]+\.[A-Za-z][A-Za-z0-9]*/g;
+  return [...new Set(citedLocations(body).map((location) => location.split(":")[0]))]
+    .filter((path) => path.includes("/"));
+}
+
+/**
+ * `path` and `path:line` / `path:line-line` references in a review, with the line
+ * part kept: it is what separates two findings that share a heading.
+ */
+export function citedLocations(body) {
+  const found = [];
+  const re = /([A-Za-z0-9_.@/-]+\.[A-Za-z][A-Za-z0-9]*)(?::(\d+)(?:-(\d+))?)?/g;
   for (const match of body?.matchAll(re) ?? []) {
-    const path = match[0].replace(/^\/+/, "");
-    if (path.includes("/")) found.add(path);
+    const path = match[1].replace(/^\/+/, "");
+    if (!path.includes("/")) continue;
+    found.push(match[2] ? `${path}:${match[2]}${match[3] ? `-${match[3]}` : ""}` : path);
   }
-  return [...found];
+  return found;
 }
 
 const HEAD_RE = /<!-- ai-review-head: ([0-9a-f]{7,40}) -->/;

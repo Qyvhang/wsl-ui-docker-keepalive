@@ -456,3 +456,9 @@ Two changes, each with its own test:
 - `partitionCarried` splits the unmatched prior findings by whether this increment could have addressed them. Where the files a finding cites **changed** in this push, the reviewer saw the new code, so it is listed in one line as re-reviewed rather than reprinted: repeating a fixed issue is what made these threads look permanent. Where the cited files **did not** change, that code was never shown, so the finding is carried in full. A finding with no citation is carried — nothing proves it was looked at.
 
 Twenty-one tooling tests pass (`scripts/ai-review.test.mjs`), 879 vitest tests in total, `tsc --noEmit` clean.
+
+## 23. What counts as the same finding (2026-12-24)
+
+`parseFindings` de-duplicated on the title alone, so two different findings sharing a heading collapsed into one — the longer explanation survived and the other was never sent back for re-audit. Bot headings are generated from the symptom, which is exactly what repeats: `**P2 — Missing guard**` against `src/store/dockerStore.ts:120` and against `src-tauri/src/docker.rs:3470` are two bugs, not two copies of one.
+
+Identity is now title **plus the cited locations** (`findingIdentity`, with `citedLocations` keeping the `:line` / `:line-line` suffix that `citedPaths` discards). Merging therefore happens only on confirmed copies — same heading, same citation — while same-heading findings at different places stay separate, and the fullest text still wins when they do merge. Three tests, one per case, plus a mutation check: reducing the key back to the title alone fails the different-citations test and nothing else.
