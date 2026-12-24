@@ -381,3 +381,13 @@ Each finding was checked against the code before being acted on. Nine were real 
 - **#10 "New stack" selected the postgres template but left the editor empty.** One `templateYaml(id)` lookup feeds both the opening state and the select, so the named template is always the text that is edited (and Save, which is disabled on empty content, is reachable).
 
 Incidental: the test i18n mock did not register the `docker` namespace, so component tests could only assert on raw keys; it does now. Verification for this round: 55 harness tests in Rust, 853 vitest tests across 52 files, `tsc --noEmit` clean, and the script shim confirming the stack section (`blog`/`mysql` listed, a directory without a file skipped, empty when nothing is saved, printed ahead of `@@ENGINE`).
+
+
+## 17. Review of PR #7 (2026-12-24)
+
+The PR review carried eleven findings; nine of them are the round-2 list above and are already fixed on the branch but not yet pushed, and the tenth is the `--` question answered in §16. Two were new:
+
+- **Removing a port row left its error behind.** `rowErrors` is keyed by row index while rows are removed by index, so deleting the bad row kept `Object.values(rowErrors).some(Boolean)` true and disabled Create with nothing on screen to explain it; deleting an earlier row moved the messages onto the wrong fields. `removeIndexedRowError(errors, index)` now drops the removed row's keys and shifts the ones below it, and the row's delete button carries a test id so the behaviour is covered by unit tests.
+- **A save that Docker accepts but dockerd rejects can leave the engine dead with no way back.** `engine_config_save` validates JSON syntax, not engine semantics, and **Apply** restarts dockerd — so a setting like an unknown key or a bad `data-root` can fail the restart, and the next snapshot reports the engine unavailable. That is precisely when the `daemon.json` editor is needed, and it used to be mounted only under `engine.available`. The unavailable state now renders the engine panel (and the stack list) beneath the failure card, which is the same change as §16 #6 with a sharper reason: hiding the repair tool behind a working engine is backwards.
+
+After this pair: 55 Rust harness tests, 856 vitest tests across 52 files, `tsc --noEmit` clean.

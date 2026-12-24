@@ -154,17 +154,13 @@ function patchRow<T>(rows: T[], index: number, patch: Partial<T>): T[] {
 }
 
 /**
- * Port fields are free text until they are a whole number in range. Returning
- * `undefined` for anything else keeps `NaN` from turning into `null` in JSON and
- * then into "no host port" on the backend, which would silently let Docker pick
- * a random port instead of telling the user the value was unreadable.
- */
-/**
  * Port fields have three valid outcomes — empty (clear the value), a usable
  * number, and text that is not a port — so the result is reported explicitly.
  * Returning `NaN` as an "invalid" sentinel is what hid the original bug:
  * `parsed === Number.NaN` is always false, so bad text was neither reported nor
- * kept out of the spec.
+ * kept out of the spec. Letting it through was worse than a missed message: JSON
+ * turns `NaN` into `null`, the optional Rust host port reads that as absent, and
+ * Docker silently picks a random port instead of rejecting the input.
  */
 export function parsePort(value: string): { invalid: boolean; port?: number } {
   const text = value.trim();
@@ -176,6 +172,31 @@ export function parsePort(value: string): { invalid: boolean; port?: number } {
   const parsed = Number(text);
   if (parsed > 65535) return { invalid: true };
   return { invalid: false, port: parsed };
+}
+
+/**
+ * Remove one row's validation errors from an index-keyed record and shift the
+ * rows below it up. Rows are keyed by position, so deleting row 2 of 4 without
+ * re-keying would leave row 3 showing row 4's message — and, for the deleted row
+ * itself, leave an invisible error keeping Create disabled after the bad input is
+ * gone.
+ */
+export function removeIndexedRowError(
+  errors: Record<string, string | undefined>,
+  index: number,
+): Record<string, string | undefined> {
+  const next: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(errors)) {
+    const match = /^(host|container)-(\d+)$/.exec(key);
+    if (!match) {
+      next[key] = value;
+      continue;
+    }
+    const row = Number(match[2]);
+    if (row === index) continue;
+    next[`${match[1]}-${row > index ? row - 1 : row}`] = value;
+  }
+  return next;
 }
 
 const SECTION_LABEL =
@@ -322,6 +343,15 @@ function CreateDialog({
       window.clearTimeout(timer);
     };
   }, [spec]);
+
+  /**
+   * Drop a port row together with its validation errors, so a deleted bad port
+   * cannot keep Create disabled with nothing on screen to explain it.
+   */
+  const removePort = useCallback((index: number) => {
+    setPorts((rows) => rows.filter((_, i) => i !== index));
+    setRowErrors((errors) => removeIndexedRowError(errors, index));
+  }, []);
 
   const submit = useCallback(async () => {
     if (privileged && !confirmPrivileged) {
@@ -543,7 +573,8 @@ function CreateDialog({
                       label={t("create.removeRow")}
                       variant="ghost"
                       size="sm"
-                      onClick={() => setPorts((rows) => rows.filter((_, i) => i !== index))}
+                      onClick={() => removePort(index)}
+                      data-testid={`docker-create-remove-port-${index}`}
                     />
                   </div>
                 ))}
