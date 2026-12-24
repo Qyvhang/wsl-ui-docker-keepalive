@@ -11,7 +11,8 @@
     "noDistro": "Nie wybrano dystrybucji",
     "checking": "Sprawdzanie Docker…",
     "connected": "Docker {{version}}",
-    "unavailable": "Silnik Docker jest niedostępny."
+    "unavailable": "Silnik Docker jest niedostępny.",
+    "recoveryHint": "Silnik nie działa. Napraw to tutaj: sprawdź daemon.json lub uruchom ponownie Dockera."
   },
   "health": {
     "healthy": "Sprawny",
@@ -273,7 +274,9 @@
     "logsTitle": "Logs — {{project}}",
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
-    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
+    "savedOnly": "Zapisano, jeszcze nie uruchomiono",
+    "templateNote": "Porty szablonu publikują tylko na 127.0.0.1 i mają hasła zastępcze; zmień oba przed realnym użyciem."
   },
   "engineConfig": {
     "title": "daemon.json",

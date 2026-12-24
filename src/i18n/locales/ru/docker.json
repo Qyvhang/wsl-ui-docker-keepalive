@@ -11,7 +11,8 @@
     "noDistro": "Дистрибутив не выбран",
     "checking": "Проверка Docker…",
     "connected": "Docker {{version}}",
-    "unavailable": "Движок Docker недоступен."
+    "unavailable": "Движок Docker недоступен.",
+    "recoveryHint": "Движок не запущен. Исправьте здесь: проверьте daemon.json или перезапустите Docker."
   },
   "health": {
     "healthy": "В норме",
@@ -273,7 +274,9 @@
     "logsTitle": "Logs — {{project}}",
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
-    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
+    "savedOnly": "Сохранено, ещё не запущено",
+    "templateNote": "Порты шаблона публикуются только на 127.0.0.1, пароли — заглушки; измените и то и другое перед реальным использованием."
   },
   "engineConfig": {
     "title": "daemon.json",

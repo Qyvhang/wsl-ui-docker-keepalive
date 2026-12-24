@@ -84,6 +84,11 @@ export interface DockerSnapshot {
   /** Compose availability, detected inside the same snapshot invocation. */
   compose?: ComposeTool;
   /**
+   * Projects with a saved compose file, whether or not any of their containers
+   * exist yet. A stack that was written but never started has no labels to find.
+   */
+  composeProjects?: string[];
+  /**
    * Resource lists this snapshot could not read. The lists that did answer
    * still describe the same engine, so a partial snapshot keeps them.
    */

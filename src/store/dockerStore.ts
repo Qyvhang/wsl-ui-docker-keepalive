@@ -39,6 +39,11 @@ export interface DockerStore {
   volumes: DockerVolume[];
   networks: DockerNetwork[];
   compose: ComposeTool;
+  /**
+   * Compose projects that have a saved file, including ones never started.
+   * Container labels alone would make a fresh stack disappear before `up`.
+   */
+  composeProjects: string[];
   loading: boolean;
   error: DockerError | null;
   /** Where the current error came from; silent refreshes only clear refresh errors. */
@@ -106,6 +111,9 @@ function emptyResources() {
     images: [] as DockerImage[],
     volumes: [] as DockerVolume[],
     networks: [] as DockerNetwork[],
+    // Compose files live on disk, but until a snapshot answers there is nothing
+    // to list.
+    composeProjects: [] as string[],
   };
 }
 
@@ -212,7 +220,11 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           set((state) => ({
             engine: snapshot.engine,
             ...emptyResources(),
-            compose: NO_COMPOSE,
+            // Compose detection and the list of saved files come from the
+            // filesystem, printed before the engine is queried, so they stay
+            // correct — and the definitions stay editable — with a stopped daemon.
+            compose: snapshot.compose ?? NO_COMPOSE,
+            composeProjects: snapshot.composeProjects ?? [],
             snapshotErrors: [],
             loading: false,
             // A silent success clears only stale refresh errors, never an
@@ -232,6 +244,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           volumes: snapshot.volumes,
           networks: snapshot.networks,
           compose: snapshot.compose ?? NO_COMPOSE,
+          composeProjects: snapshot.composeProjects ?? [],
           snapshotErrors,
           loading: false,
           ...(silent && state.errorOrigin === "refresh"

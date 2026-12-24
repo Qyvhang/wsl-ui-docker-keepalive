@@ -11,7 +11,8 @@
     "noDistro": "ディストリビューションが選択されていません",
     "checking": "Docker を確認しています…",
     "connected": "Docker {{version}}",
-    "unavailable": "Docker エンジンは利用できません。"
+    "unavailable": "Docker エンジンは利用できません。",
+    "recoveryHint": "エンジンが起動していません。ここで対処できます：daemon.json を確認するか Docker を再起動してください。"
   },
   "health": {
     "healthy": "正常",
@@ -273,7 +274,9 @@
     "logsTitle": "Logs — {{project}}",
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
-    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
+    "savedOnly": "保存済み、未起動",
+    "templateNote": "テンプレートのポートは 127.0.0.1 のみを公開し、パスワードは仮の値です。実使用前にどちらも変更してください。"
   },
   "engineConfig": {
     "title": "daemon.json",

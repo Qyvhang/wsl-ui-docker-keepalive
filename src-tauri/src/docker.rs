@@ -1982,6 +1982,10 @@ pub struct DockerSnapshot {
     pub networks: Vec<DockerNetwork>,
     /// Compose availability, detected inside the same snapshot script.
     pub compose: ComposeTool,
+    /// Projects with a saved compose file under the distro user's home, whether
+    /// or not they have ever been started. Container labels alone would hide a
+    /// stack that is written but not running.
+    pub compose_projects: Vec<String>,
     /// Lists that could not be read. The other sections still describe the
     /// engine as of this one invocation, so a single broken query degrades its
     /// own tab instead of blanking the whole page.
@@ -2028,6 +2032,23 @@ if [ -n "$probe" ]; then
   elif c=$(docker-compose --version 2>/dev/null); then compose="v1	$c"; fi
 fi
 printf '@@COMPOSE:ok\n%s\n' "$compose"
+
+# Saved compose definitions, one project name per line. A stack only appears in
+# `docker ps` after it was started, so the container section cannot be the stack
+# list: a file the user wrote and has not run yet would vanish from the UI. This
+# is a directory glob with no engine contact, so it also answers while the daemon
+# is down, which is when the definition matters most.
+count=0
+stacks=$(for dir in "$HOME"/.wsl-ui/compose/*/; do
+  [ -f "${dir}docker-compose.yaml" ] || continue
+  name=${dir%/}
+  name=${name##*/}
+  [ -n "$name" ] || continue
+  count=$((count + 1))
+  [ "$count" -le 200 ] || continue
+  printf '%s\n' "$name"
+done)
+printf '@@STACKS:ok\n%s\n' "$stacks"
 
 fast=""
 if [ -z "$DOCKER_HOST" ] && [ -z "$DOCKER_CONTEXT" ] && [ -z "$DOCKER_CONFIG" ] && command -v curl >/dev/null 2>&1; then
@@ -2469,6 +2490,9 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
     };
 
     let compose = parse_compose_section(&sections);
+    // Read before the engine check: saved definitions are on disk, so they are
+    // worth showing even when the daemon cannot be reached.
+    let compose_projects = parse_stacks_section(&sections);
     if !engine.available {
         return Ok(DockerSnapshot {
             engine,
@@ -2477,6 +2501,7 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
             volumes: Vec::new(),
             networks: Vec::new(),
             compose,
+            compose_projects,
             errors: Vec::new(),
         });
     }
@@ -2498,6 +2523,7 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
         volumes,
         networks,
         compose,
+        compose_projects,
         errors,
     })
 }
@@ -2523,6 +2549,34 @@ fn parse_compose_section(sections: &[(String, String, String)]) -> ComposeTool {
         version: (!version.is_empty()).then(|| version.to_string()),
     }
 }
+
+/// `@@STACKS` carries one project directory name per line. Names are filtered
+/// through the same rule `validate_compose_project` enforces on input: the
+/// directory was created by this app, but a hand-made one could hold anything,
+/// and the UI puts these strings into later commands.
+fn parse_stacks_section(sections: &[(String, String, String)]) -> Vec<String> {
+    let Some((_, status, body)) = snapshot_section(sections, "STACKS") else {
+        return Vec::new();
+    };
+    if status != "ok" {
+        return Vec::new();
+    }
+    let mut projects: Vec<String> = Vec::new();
+    for line in body.lines() {
+        let name = line.trim();
+        if validate_compose_project(name).is_err() {
+            continue;
+        }
+        if !projects.iter().any(|known| known == name) {
+            projects.push(name.to_string());
+        }
+        if projects.len() >= 200 {
+            break;
+        }
+    }
+    projects
+}
+
 
 /// Compose versions change only when the user installs something, so the probe
 /// result is reused for a while instead of being asked again each refresh.
@@ -2602,6 +2656,7 @@ fn load_snapshot(distro: &str) -> Result<DockerSnapshot, DockerError> {
             volumes: Vec::new(),
             networks: Vec::new(),
             compose: ComposeTool::default(),
+            compose_projects: Vec::new(),
             errors: Vec::new(),
         });
     }
@@ -2629,20 +2684,72 @@ struct StreamKey {
 /// A container can print one enormous line (`docker logs` does not wrap), and a
 /// follow stream would push it whole through IPC into the DOM, where the
 /// line-count ring cap cannot help: the retained line is the oversized one.
-/// Truncate per line, on a character boundary.
+/// Truncating after the fact does not work either — `BufReader::lines()` has
+/// already allocated the entire line before anything can inspect it. The cap is
+/// therefore applied while reading: at most `MAX_STREAM_LINE` bytes of a line are
+/// kept, the rest is discarded up to the next newline.
 const MAX_STREAM_LINE: usize = 8 * 1024;
+/// How much command output is retained to classify a failed stream.
+const MAX_STREAM_DIAGNOSTICS: usize = 32 * 1024;
+const TRUNCATION_MARKER: &str = "… (line truncated)";
 
-fn cap_stream_line(line: String) -> String {
-    if line.len() <= MAX_STREAM_LINE {
-        return line;
+fn take_stream_bytes(pending: &mut Vec<u8>, truncated: &mut bool, bytes: &[u8]) {
+    let room = MAX_STREAM_LINE.saturating_sub(pending.len());
+    if bytes.len() > room {
+        *truncated = true;
     }
-    let mut end = MAX_STREAM_LINE;
-    while !line.is_char_boundary(end) {
-        end -= 1;
+    pending.extend_from_slice(&bytes[..room.min(bytes.len())]);
+}
+
+/// Emit one buffered line. Returns whether reading should continue; a blank line
+/// is skipped without asking the consumer.
+fn emit_stream_line<F: FnMut(String) -> bool>(
+    pending: &mut Vec<u8>,
+    truncated: bool,
+    on_line: &mut F,
+) -> bool {
+    let bytes = std::mem::take(pending);
+    if bytes.iter().all(|byte| byte.is_ascii_whitespace()) {
+        return true;
     }
-    let mut capped = line[..end].to_string();
-    capped.push_str("… (line truncated)");
-    capped
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if truncated {
+        text.push_str(TRUNCATION_MARKER);
+    }
+    on_line(text)
+}
+
+/// Read `child`'s output line by line without ever buffering a whole line.
+/// `on_line` returns false when the consumer is gone (the IPC channel died with
+/// the webview), and reading stops so the caller can reap the child instead of
+/// waiting for output nobody will receive.
+fn read_capped_lines<R: Read, F: FnMut(String) -> bool>(read: R, mut on_line: F) {
+    let mut read = std::io::BufReader::new(read);
+    let mut pending: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    loop {
+        // `fill_buf` borrows the reader, so the chunk is copied before consuming.
+        let chunk = match read.fill_buf() {
+            Ok(chunk) if !chunk.is_empty() => chunk.to_vec(),
+            _ => break,
+        };
+        let len = chunk.len();
+        let mut start = 0usize;
+        for index in 0..len {
+            if chunk[index] != b'\n' {
+                continue;
+            }
+            take_stream_bytes(&mut pending, &mut truncated, &chunk[start..index]);
+            if !emit_stream_line(&mut pending, truncated, &mut on_line) {
+                return;
+            }
+            truncated = false;
+            start = index + 1;
+        }
+        take_stream_bytes(&mut pending, &mut truncated, &chunk[start..]);
+        read.consume(len);
+    }
+    let _ = emit_stream_line(&mut pending, truncated, &mut on_line);
 }
 
 fn stream_key(kind: &'static str, distro: &str) -> StreamKey {    StreamKey {
@@ -3116,17 +3223,17 @@ pub async fn docker_stats_start(
         std::thread::spawn(move || {
             let mut saw_sample = false;
             let mut send_failed = false;
-            for line in std::io::BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
+            read_capped_lines(stdout, |line| {
                 let Some(stats) = parse_stats_line(&line) else {
-                    continue;
+                    return true;
                 };
                 saw_sample = true;
                 if on_event.send(StatsEvent::Stats(stats)).is_err() {
                     send_failed = true;
-                    break;
+                    return false;
                 }
-            }
+                true
+            });
             // Reap *our* stream, identified by the spawn generation so a
             // reused session id cannot make this reader kill a newer stream.
             // The channel may have closed while the process is still alive,
@@ -3327,37 +3434,42 @@ pub async fn docker_image_pull_start(
         guard.child = Some(child);
 
         let collected = Arc::new(Mutex::new(String::new()));
+        // A dead channel means the frontend is gone: stop reading and reap the
+        // child instead of waiting for a pull that nobody is watching.
+        let send_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut readers = Vec::new();
         if let Some(stderr) = stderr {
             let sink = Arc::clone(&collected);
             let events = on_event.clone();
+            let send_failed = Arc::clone(&send_failed);
             readers.push(std::thread::spawn(move || {
-                for line in std::io::BufReader::new(stderr).lines() {
-                    let Ok(line) = line else { break };
-                    if line.trim().is_empty() {
-                        continue;
-                    }
+                read_capped_lines(stderr, |line| {
                     {
                         let mut text = sink.lock().unwrap_or_else(|e| e.into_inner());
-                        if text.len() < 32 * 1024 {
+                        if text.len() < MAX_STREAM_DIAGNOSTICS {
                             text.push_str(&line);
                             text.push('\n');
                         }
                     }
-                    let _ = events.send(PullEvent::Line(cap_stream_line(line)));
-                }
+                    if events.send(PullEvent::Line(line)).is_err() {
+                        send_failed.store(true, Ordering::Relaxed);
+                        return false;
+                    }
+                    true
+                });
             }));
         }
         if let Some(stdout) = stdout {
             let events = on_event.clone();
+            let send_failed = Arc::clone(&send_failed);
             readers.push(std::thread::spawn(move || {
-                for line in std::io::BufReader::new(stdout).lines() {
-                    let Ok(line) = line else { break };
-                    if line.trim().is_empty() {
-                        continue;
+                read_capped_lines(stdout, |line| {
+                    if events.send(PullEvent::Line(line)).is_err() {
+                        send_failed.store(true, Ordering::Relaxed);
+                        return false;
                     }
-                    let _ = events.send(PullEvent::Line(cap_stream_line(line)));
-                }
+                    true
+                });
             }));
         }
 
@@ -3381,6 +3493,12 @@ pub async fn docker_image_pull_start(
             let Some(stream) = take_stream_if_current(&key, generation) else {
                 return;
             };
+            if send_failed.load(Ordering::Relaxed) {
+                // The follow pipe stays open for the life of the pull, so a
+                // reader that gave up would otherwise leave the child running.
+                kill_child(stream.child);
+                return;
+            }
             if wait_child(stream.child) {
                 let _ = on_event.send(PullEvent::Done);
             } else {
@@ -3446,31 +3564,42 @@ fn run_log_stream(
     guard.child = Some(child);
 
     let collected = Arc::new(Mutex::new(String::new()));
+    // A dead channel means the frontend went away while `--follow` keeps the
+    // pipes open: stop reading and kill the child instead of waiting forever.
+    let send_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut readers = Vec::new();
     if let Some(stderr) = stderr {
         let sink = Arc::clone(&collected);
         let events = on_event.clone();
+        let send_failed = Arc::clone(&send_failed);
         readers.push(std::thread::spawn(move || {
-            for line in std::io::BufReader::new(stderr).lines() {
-                let Ok(line) = line else { break };
+            read_capped_lines(stderr, |line| {
                 {
                     let mut text = sink.lock().unwrap_or_else(|e| e.into_inner());
-                    if text.len() < 32 * 1024 {
+                    if text.len() < MAX_STREAM_DIAGNOSTICS {
                         text.push_str(&line);
                         text.push('\n');
                     }
                 }
-                let _ = events.send(LogsEvent::Line(cap_stream_line(line)));
-            }
+                if events.send(LogsEvent::Line(line)).is_err() {
+                    send_failed.store(true, Ordering::Relaxed);
+                    return false;
+                }
+                true
+            });
         }));
     }
     if let Some(stdout) = stdout {
         let events = on_event.clone();
+        let send_failed = Arc::clone(&send_failed);
         readers.push(std::thread::spawn(move || {
-            for line in std::io::BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                let _ = events.send(LogsEvent::Line(cap_stream_line(line)));
-            }
+            read_capped_lines(stdout, |line| {
+                if events.send(LogsEvent::Line(line)).is_err() {
+                    send_failed.store(true, Ordering::Relaxed);
+                    return false;
+                }
+                true
+            });
         }));
     }
 
@@ -3492,6 +3621,10 @@ fn run_log_stream(
         let Some(stream) = take_stream_if_current(&key, generation) else {
             return;
         };
+        if send_failed.load(Ordering::Relaxed) {
+            kill_child(stream.child);
+            return;
+        }
         if wait_child(stream.child) {
             let _ = on_event.send(LogsEvent::Done);
         } else {
@@ -3681,6 +3814,10 @@ fn compose_save(
     ensure_distro_running(distro)?;
     let dir = compose_directory(distro, project)?;
     let path = format!("{}/docker-compose.yaml", dir);
+    // Validate before replacing. Writing the new content straight to the working
+    // file means one syntax error destroys a stack's definition, and Stop,
+    // Restart and Delete would then run against the broken file.
+    let tmp = format!("{}.wsl-ui-tmp", path);
     let mkdir = wsl_executor()
         .exec_program(distro, None, "mkdir", &["-p", "--", &dir])
         .map_err(|error| map_wsl_error(distro, error))?;
@@ -3692,25 +3829,47 @@ fn compose_save(
             distro,
             None,
             "tee",
-            &["--", &path],
+            &["--", tmp.as_str()],
             content.as_bytes(),
             false,
             60,
         )
         .map_err(|error| map_wsl_error(distro, error))?;
     if !write.success {
+        let _ = wsl_executor().exec_program(distro, None, "rm", &["-f", "--", &tmp]);
         return Err(classify_failure(distro, &write.stderr, &write.stdout));
     }
     // The engine is the YAML authority: `config` reports syntax and semantic
     // errors with line numbers, so there is no parser in the app.
     let quiet = if legacy { "-q" } else { "--quiet" };
-    let validation = run_compose(distro, legacy, project, &["config", quiet], 60)?;
+    let (program, args) = compose_program_and_args(legacy, project, &tmp, &["config", quiet]);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let validation = wsl_executor()
+        .exec_program_with_stdin(
+            distro,
+            None,
+            &program,
+            &refs,
+            &[],
+            false,
+            60,
+        )
+        .map_err(|error| map_wsl_error(distro, error))?;
     if !validation.success {
+        // Leave the working file alone and say what is wrong.
+        let _ = wsl_executor().exec_program(distro, None, "rm", &["-f", "--", &tmp]);
         return Err(classify_failure(
             distro,
             &validation.stderr,
             &validation.stdout,
         ));
+    }
+    let replace = wsl_executor()
+        .exec_program(distro, None, "mv", &["-f", "--", &tmp, &path])
+        .map_err(|error| map_wsl_error(distro, error))?;
+    if !replace.success {
+        let _ = wsl_executor().exec_program(distro, None, "rm", &["-f", "--", &tmp]);
+        return Err(classify_failure(distro, &replace.stderr, &replace.stdout));
     }
     Ok(())
 }
@@ -5299,18 +5458,97 @@ mod tests {
     }
 
     #[test]
-    fn stream_lines_are_capped_on_character_boundaries() {
-        assert_eq!(cap_stream_line("short".to_string()), "short");
+    fn snapshot_lists_saved_compose_stacks() {
+        let stdout = concat!(
+            "@@COMPOSE:ok\nv2\t2.29.1\n",
+            "@@STACKS:ok\nweb\nBad Name\napi\napi\n\n",
+            "@@FORMAT:http\n",
+            "@@ENGINE:ok\n{\"ServerVersion\":\"29.10.2\"}\n",
+            "@@CONTAINERS:ok\n[]\n",
+            "@@IMAGES:ok\n[]\n",
+            "@@VOLUMES:ok\n{\"Volumes\":[]}\n",
+            "@@NETWORKS:ok\n[]\n",
+        );
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("snapshot");
+        // Unvalidated directory names never reach the UI, and a project listed
+        // twice is one stack.
+        assert_eq!(
+            snapshot.compose_projects,
+            vec!["web".to_string(), "api".to_string()]
+        );
+    }
 
-        let capped = cap_stream_line("x".repeat(MAX_STREAM_LINE + 100));
+    #[test]
+    fn saved_stacks_survive_an_unavailable_engine() {
+        // The stack list is a filesystem glob printed before the engine query, so
+        // a stopped daemon still shows what the user has saved to start later.
+        let stdout = "@@COMPOSE:ok\n\n@@STACKS:ok\ndb\n@@ENGINE:err\nCannot connect to the Docker daemon at unix:///var/run/docker.sock\n";
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("snapshot");
+        assert!(!snapshot.engine.available);
+        assert_eq!(snapshot.compose_projects, vec!["db".to_string()]);
+    }
+
+    #[test]
+    fn stream_lines_are_capped_while_reading() {
+        let mut lines: Vec<String> = Vec::new();
+        let input = format!("short\n{}\ntail\n", "x".repeat(MAX_STREAM_LINE + 100));
+        read_capped_lines(input.as_bytes(), |line| {
+            lines.push(line);
+            true
+        });
+        assert_eq!(lines.first().map(String::as_str), Some("short"));
+        let capped = lines.get(1).expect("oversized line kept");
         assert!(capped.len() < MAX_STREAM_LINE + 40);
-        assert!(capped.ends_with("… (line truncated)"));
+        assert!(capped.ends_with(TRUNCATION_MARKER));
+        assert_eq!(lines.get(2).map(String::as_str), Some("tail"));
+        assert!(lines.get(3).is_none(), "trailing newline yields no line");
+    }
 
-        // A multibyte character must not be cut in half (`is_char_boundary`
-        // panics on a mid-character index, so a wrong split fails this test).
-        let capped = cap_stream_line("é".repeat(MAX_STREAM_LINE));
-        assert!(capped.ends_with("… (line truncated)"));
+    #[test]
+    fn stream_lines_never_split_a_multibyte_character() {
+        // Three-byte characters do not divide `MAX_STREAM_LINE`, so the byte cap
+        // lands mid-character; the reader must still hand out valid UTF-8.
+        let mut lines: Vec<String> = Vec::new();
+        let input = "日".repeat(MAX_STREAM_LINE);
+        read_capped_lines(input.as_bytes(), |line| {
+            lines.push(line);
+            true
+        });
+        let capped = lines.into_iter().next().expect("one line");
+        assert!(capped.ends_with(TRUNCATION_MARKER));
         assert!(std::str::from_utf8(capped.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn stream_reader_stops_when_the_consumer_is_gone() {
+        let mut seen = 0usize;
+        read_capped_lines("one\ntwo\nthree\n".as_bytes(), |line| {
+            assert!(!line.is_empty());
+            seen += 1;
+            seen < 2
+        });
+        // The third line is still in the buffer but never demanded.
+        assert_eq!(seen, 2);
+    }
+
+    #[test]
+    fn stream_reader_keeps_an_unterminated_final_line() {
+        let mut lines: Vec<String> = Vec::new();
+        read_capped_lines("flushed\npartial".as_bytes(), |line| {
+            lines.push(line);
+            true
+        });
+        assert_eq!(lines, vec!["flushed".to_string(), "partial".to_string()]);
+    }
+
+    #[test]
+    fn stream_reader_skips_blank_lines() {
+        let mut lines: Vec<String> = Vec::new();
+        read_capped_lines("a\n\n  \r\nb\n".as_bytes(), |line| {
+            lines.push(line);
+            true
+        });
+        assert_eq!(lines, vec!["a".to_string(), "b".to_string()]);
     }
 
     #[test]

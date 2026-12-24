@@ -11,7 +11,8 @@
     "noDistro": "Dağıtım seçilmedi",
     "checking": "Docker kontrol ediliyor…",
     "connected": "Docker {{version}}",
-    "unavailable": "Docker motoru kullanılamıyor."
+    "unavailable": "Docker motoru kullanılamıyor.",
+    "recoveryHint": "Motor çalışmıyor. Buradan düzeltin: daemon.json dosyasını denetleyin veya Docker'ı yeniden başlatın."
   },
   "health": {
     "healthy": "Sağlıklı",
@@ -273,7 +274,9 @@
     "logsTitle": "Logs — {{project}}",
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
-    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
+    "savedOnly": "Kaydedildi, henüz başlatılmadı",
+    "templateNote": "Şablon portları yalnızca 127.0.0.1 üzerinden yayın yapar ve yer tutucu parolalar kullanır; gerçek kullanımdan önce ikisini de değiştirin."
   },
   "engineConfig": {
     "title": "daemon.json",

@@ -11,7 +11,8 @@
     "noDistro": "未选择发行版",
     "checking": "正在检测 Docker…",
     "connected": "Docker {{version}}",
-    "unavailable": "Docker 引擎不可用。"
+    "unavailable": "Docker 引擎不可用。",
+    "recoveryHint": "引擎未运行。可在此修复：检查 daemon.json 或重启 Docker。"
   },
   "health": {
     "healthy": "健康",
@@ -273,7 +274,9 @@
     "logsTitle": "日志 — {{project}}",
     "logsEmpty": "还没有日志输出。",
     "deleteTitle": "删除编排",
-    "deleteMessage": "停止编排 \"{{project}}\" 并删除它的 Compose 文件？容器和网络会被移除，命名卷保留。"
+    "deleteMessage": "停止编排 \"{{project}}\" 并删除它的 Compose 文件？容器和网络会被移除，命名卷保留。",
+    "savedOnly": "已保存，尚未启动",
+    "templateNote": "模板端口仅发布到 127.0.0.1，密码为占位值；正式使用前请同时修改。"
   },
   "engineConfig": {
     "title": "daemon.json",

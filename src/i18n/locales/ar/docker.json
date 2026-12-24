@@ -11,7 +11,8 @@
     "noDistro": "لم يتم تحديد توزيعة",
     "checking": "جارٍ التحقق من Docker…",
     "connected": "Docker {{version}}",
-    "unavailable": "محرك Docker غير متاح."
+    "unavailable": "محرك Docker غير متاح.",
+    "recoveryHint": "المحرك غير قيد التشغيل. أصلح المشكلة من هنا: تحقق من daemon.json أو أعد تشغيل Docker."
   },
   "health": {
     "healthy": "سليم",
@@ -273,7 +274,9 @@
     "logsTitle": "Logs — {{project}}",
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
-    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
+    "savedOnly": "محفوظ، لم يُشغَّل بعد",
+    "templateNote": "منافذ القالب تنشر على 127.0.0.1 فقط وتستخدم كلمات مرور وهمية؛ غيّر الأمرين قبل الاستخدام الفعلي."
   },
   "engineConfig": {
     "title": "daemon.json",

@@ -11,7 +11,8 @@
     "noDistro": "Keine Distribution ausgewählt",
     "checking": "Docker wird geprüft…",
     "connected": "Docker {{version}}",
-    "unavailable": "Die Docker-Engine ist nicht verfügbar."
+    "unavailable": "Die Docker-Engine ist nicht verfügbar.",
+    "recoveryHint": "Die Engine läuft nicht. Hier beheben: daemon.json prüfen oder Docker neu starten."
   },
   "health": {
     "healthy": "Fehlerfrei",
@@ -273,7 +274,9 @@
     "logsTitle": "Logs — {{project}}",
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
-    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
+    "savedOnly": "Gespeichert, noch nicht gestartet",
+    "templateNote": "Template-Ports veröffentlichen nur auf 127.0.0.1 und nutzen Platzhalter-Passwörter; beides vor dem echten Einsatz ändern."
   },
   "engineConfig": {
     "title": "daemon.json",

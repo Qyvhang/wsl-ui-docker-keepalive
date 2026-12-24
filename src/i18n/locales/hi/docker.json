@@ -11,7 +11,8 @@
     "noDistro": "कोई डिस्ट्रो चयनित नहीं",
     "checking": "Docker की जाँच हो रही है…",
     "connected": "Docker {{version}}",
-    "unavailable": "Docker इंजन उपलब्ध नहीं है।"
+    "unavailable": "Docker इंजन उपलब्ध नहीं है।",
+    "recoveryHint": "इंजन चल नहीं रहा है। इसे यहाँ ठीक करें: daemon.json जाँचें या Docker को पुनः आरंभ करें।"
   },
   "health": {
     "healthy": "स्वस्थ",
@@ -273,7 +274,9 @@
     "logsTitle": "Logs — {{project}}",
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
-    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
+    "savedOnly": "सहेजा गया, अभी शुरू नहीं हुआ",
+    "templateNote": "टेम्पलेट पोर्ट केवल 127.0.0.1 पर प्रकाशित करते हैं और प्लेसहोल्डर पासवर्ड उपयोग करते हैं; वास्तविक उपयोग से पहले दोनों बदलें।"
   },
   "engineConfig": {
     "title": "daemon.json",

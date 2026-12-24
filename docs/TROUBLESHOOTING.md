@@ -1717,6 +1717,38 @@ Fix the named field and retry; if the name is held by a container that never sta
 
 ---
 
+## Issue #37: A Compose stack disappears from the list, or a rejected save changed the file
+
+### Symptoms
+- A stack that was just written with **New stack** is not listed until it has been started once.
+- After **Save** reports a compose error, the stack's definition no longer contains what was there before the edit.
+- A stack is listed with the caption **Saved, not started yet**.
+- A database started from a template cannot be reached from another machine on the LAN, only from the Windows host.
+
+### Root Cause
+- The stack list used to be derived only from container labels (`com.docker.compose.project`), and those labels exist only after `docker compose up`. A definition that had never been run had no containers to be found through.
+- Save wrote the new YAML straight onto `~/.wsl-ui/compose/<project>/docker-compose.yaml` and only then ran `docker compose config`, so an invalid edit replaced a working file with a broken one — and Stop, Restart and Delete run against that file.
+- The templates publish the example service on every interface (`"5432:5432"`), which with the placeholder password in the same file means any host on the network can try to log in.
+
+### Diagnosis
+- `ls ~/.wsl-ui/compose` inside the distribution: a directory there is a saved stack whether or not `docker ps` shows its containers.
+- `docker compose -p <project> -f ~/.wsl-ui/compose/<project>/docker-compose.yaml config` prints the resolved file and the error with line numbers.
+- `docker compose -p <project> ls` (v2 only) lists projects the engine knows about, which is a different set from the files on disk.
+
+### Solution
+The app now lists the saved definitions from the snapshot itself, so a stack appears the moment it is written and is captioned **Saved, not started yet** until it runs. Saving writes to `<file>.wsl-ui-tmp`, validates *that* with `docker compose config --quiet`, and only then moves it into place; a rejected save leaves the previous file untouched and deletes the temporary one. Template port mappings bind to `127.0.0.1` — replace `127.0.0.1:5432:5432` with `5432:5432` (or a specific address) deliberately, after changing the placeholder password.
+
+### Files Changed
+- `src-tauri/src/docker.rs`: `SNAPSHOT_SCRIPT` `@@STACKS` section, `parse_stacks_section`, `compose_save` (temp file → validate → `mv`).
+- `src/components/DockerComposePanel.tsx`: stack list merges saved projects with running ones, loopback template ports.
+- `src/store/dockerStore.ts`, `src/types/docker.ts`: `composeProjects` carried from the snapshot, kept when the engine is unavailable.
+
+### Related
+- Design: `docs/plans/2026-12-24-docker-management-design.md` §6 and §15.
+- Issue #35 (Docker not installed / daemon down) — the stack list and `daemon.json` editor stay usable in that state.
+
+---
+
 ## Template for New Issues
 
 ```markdown

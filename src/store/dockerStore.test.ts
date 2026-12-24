@@ -50,6 +50,7 @@ function resetStore() {
     images: [],
     volumes: [],
     networks: [],
+    composeProjects: [],
     snapshotErrors: [],
     loading: false,
     error: null,
@@ -154,6 +155,53 @@ describe("dockerStore", () => {
     expect(state.engine?.available).toBe(false);
     expect(state.containers).toEqual([]);
     expect(service.snapshot).toHaveBeenCalledWith("Ubuntu");
+  });
+
+  it("keeps saved compose stacks that have no containers yet", async () => {
+    service.snapshot.mockResolvedValue({
+      engine: ubuntuEngine,
+      containers: [],
+      images: [],
+      volumes: [],
+      networks: [],
+      compose: { available: true, legacy: false, version: "2.29.1" },
+      composeProjects: ["blog"],
+      errors: [],
+    });
+
+    useDockerStore.setState({ distro: "Ubuntu" });
+    await useDockerStore.getState().refresh();
+
+    expect(useDockerStore.getState().composeProjects).toEqual(["blog"]);
+  });
+
+  it("keeps compose detection and saved files when the engine is down", async () => {
+    // Both come from the filesystem, printed before the daemon is asked anything,
+    // so the stack that would recover the engine stays listed and editable.
+    service.snapshot.mockResolvedValue({
+      engine: {
+        distro: "Ubuntu",
+        available: false,
+        serverVersion: null,
+        error: { kind: "daemonUnavailable", message: "not running" },
+      },
+      containers: [],
+      images: [],
+      volumes: [],
+      networks: [],
+      compose: { available: true, legacy: false, version: null },
+      composeProjects: ["blog"],
+      errors: [],
+    });
+    useDockerStore.setState({ distro: "Ubuntu", composeProjects: ["stale"] });
+
+    await useDockerStore.getState().refresh();
+
+    const state = useDockerStore.getState();
+    expect(state.engine?.available).toBe(false);
+    expect(state.containers).toEqual([]);
+    expect(state.compose.available).toBe(true);
+    expect(state.composeProjects).toEqual(["blog"]);
   });
 
   it("rejects an action bound to a distro that is no longer active", async () => {

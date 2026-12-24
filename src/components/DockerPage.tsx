@@ -159,11 +159,23 @@ function patchRow<T>(rows: T[], index: number, patch: Partial<T>): T[] {
  * then into "no host port" on the backend, which would silently let Docker pick
  * a random port instead of telling the user the value was unreadable.
  */
-function portNumber(value: string): number | undefined {
+/**
+ * Port fields have three valid outcomes — empty (clear the value), a usable
+ * number, and text that is not a port — so the result is reported explicitly.
+ * Returning `NaN` as an "invalid" sentinel is what hid the original bug:
+ * `parsed === Number.NaN` is always false, so bad text was neither reported nor
+ * kept out of the spec.
+ */
+export function parsePort(value: string): { invalid: boolean; port?: number } {
   const text = value.trim();
-  if (text === "") return undefined;
+  if (text === "") return { invalid: false };
+  // Digits only: `Number()` would also accept "1e3" and "0x50", and rewriting
+  // what the user typed into a different port number is not what a port field is
+  // for. 0 is legal and means "pick a free host port".
+  if (!/^\d+$/.test(text)) return { invalid: true };
   const parsed = Number(text);
-  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535 ? parsed : Number.NaN;
+  if (parsed > 65535) return { invalid: true };
+  return { invalid: false, port: parsed };
 }
 
 const SECTION_LABEL =
@@ -476,10 +488,10 @@ function CreateDialog({
                       error={rowErrors[`host-${index}`]}
                       value={row.hostPort === undefined || row.hostPort === null ? "" : String(row.hostPort)}
                       onChange={(event) => {
-                        const parsed = portNumber(event.target.value);
-                        setRowErrors((errors) => ({ ...errors, [`host-${index}`]: parsed === Number.NaN ? t("create.portInvalid") : undefined }));
-                        if (parsed === Number.NaN) return;
-                        setPorts((rows) => patchRow(rows, index, { hostPort: parsed }));
+                        const { invalid, port } = parsePort(event.target.value);
+                        setRowErrors((errors) => ({ ...errors, [`host-${index}`]: invalid ? t("create.portInvalid") : undefined }));
+                        if (invalid) return;
+                        setPorts((rows) => patchRow(rows, index, { hostPort: port }));
                       }}
                     />
                     <Input
@@ -490,10 +502,12 @@ function CreateDialog({
                       error={rowErrors[`container-${index}`]}
                       value={String(row.containerPort)}
                       onChange={(event) => {
-                        const parsed = portNumber(event.target.value);
-                        setRowErrors((errors) => ({ ...errors, [`container-${index}`]: parsed === Number.NaN ? t("create.portInvalid") : undefined }));
-                        if (parsed === Number.NaN || parsed === undefined) return;
-                        setPorts((rows) => patchRow(rows, index, { containerPort: parsed }));
+                        const { invalid, port } = parsePort(event.target.value);
+                        setRowErrors((errors) => ({ ...errors, [`container-${index}`]: invalid ? t("create.portInvalid") : undefined }));
+                        // A container port is required, so blank text clears the
+                        // error but never the value.
+                        if (invalid || port === undefined) return;
+                        setPorts((rows) => patchRow(rows, index, { containerPort: port }));
                       }}
                     />
                     <Input
@@ -1484,6 +1498,7 @@ export function DockerPage() {
   const renameContainer = useDockerStore((s) => s.renameContainer);
   const createNetwork = useDockerStore((s) => s.createNetwork);
   const compose = useDockerStore((s) => s.compose);
+  const savedComposeProjects = useDockerStore((s) => s.composeProjects);
   const composeAction = useDockerStore((s) => s.composeAction);
   const composeSave = useDockerStore((s) => s.composeSave);
   const composeDelete = useDockerStore((s) => s.composeDelete);
@@ -1781,6 +1796,11 @@ export function DockerPage() {
           }
         },
       )
+      .then(() => {
+        // The command started; a container with nothing in its log will not
+        // send another event, so waiting for the first line would spin forever.
+        if (!disposed) setLogsLoading(false);
+      })
       .catch((raw) => {
         if (disposed) return;
         setLogsError(normalizeDockerError(raw));
@@ -1839,12 +1859,14 @@ export function DockerPage() {
   );
 
   const composeProjects = useMemo(() => {
-    const projects = new Set<string>();
+    // The badge counts the stacks the tab will show, and a saved definition that
+    // was never started is one of them.
+    const projects = new Set<string>(savedComposeProjects);
     for (const container of containers) {
       if (container.composeProject) projects.add(container.composeProject);
     }
     return projects;
-  }, [containers]);
+  }, [containers, savedComposeProjects]);
 
   const tabCounts: Record<DockerTab, number> = {
     containers: containers.length,
@@ -2331,6 +2353,36 @@ export function DockerPage() {
           </div>
         )}
 
+        {/* The stacks and engine tabs are otherwise only reachable from the ready
+            layout, so while the daemon is down there is nothing to click: editing
+            daemon.json, restarting Docker and working on saved compose files are
+            exactly what this state needs, so surface them here instead of hiding
+            them behind the failure. */}
+        {distroRunning && distroUnavailable && distro && (
+          <div className="mt-4 space-y-4">
+            {compose.available && (
+              <div data-testid="docker-stacks">
+                <DockerComposePanel
+                  distro={distro}
+                  containers={containers}
+                  savedProjects={savedComposeProjects}
+                  compose={compose}
+                  busy={busy}
+                  onAction={composeAction}
+                  onSave={composeSave}
+                  onDelete={composeDelete}
+                />
+              </div>
+            )}
+            <div className="max-w-2xl mx-auto space-y-3">
+              <p className="text-xs text-theme-text-secondary">{t("engine.recoveryHint")}</p>
+              <div data-testid="docker-engine-recovery">
+                <DockerEnginePanel distro={distro} containers={containers} busy={busy} />
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Loading the first snapshot for the running distro */}
         {distroRunning && !engine && (
           <div className="flex items-center justify-center py-16">
@@ -2388,6 +2440,7 @@ export function DockerPage() {
               <DockerComposePanel
                 distro={distro}
                 containers={containers}
+                savedProjects={savedComposeProjects}
                 compose={compose}
                 busy={busy}
                 onAction={composeAction}

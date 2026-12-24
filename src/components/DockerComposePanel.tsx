@@ -36,7 +36,7 @@ export const COMPOSE_TEMPLATES: ComposeTemplate[] = [
       POSTGRES_PASSWORD: change-me
       POSTGRES_DB: app
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -57,7 +57,7 @@ volumes:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -80,7 +80,7 @@ volumes:
       MYSQL_ROOT_PASSWORD: change-me
       MYSQL_DATABASE: app
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -103,7 +103,7 @@ volumes:
       MARIADB_ROOT_PASSWORD: change-me
       MARIADB_DATABASE: app
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mariadb_data:/var/lib/mysql
     healthcheck:
@@ -126,7 +126,7 @@ volumes:
       MONGO_INITDB_ROOT_USERNAME: app
       MONGO_INITDB_ROOT_PASSWORD: change-me
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo_data:/data/db
     healthcheck:
@@ -146,7 +146,7 @@ volumes:
     image: nginx:1.27
     restart: unless-stopped
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     volumes:
       - nginx_html:/usr/share/nginx/html:ro
     healthcheck:
@@ -171,7 +171,7 @@ volumes:
       WORDPRESS_DB_PASSWORD: change-me
       WORDPRESS_DB_NAME: app
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     volumes:
       - wordpress_data:/var/www/html
     depends_on:
@@ -208,8 +208,8 @@ volumes:
       RABBITMQ_DEFAULT_USER: app
       RABBITMQ_DEFAULT_PASS: change-me
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -229,6 +229,15 @@ export function isValidComposeProject(value: string): boolean {
   return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value);
 }
 
+/**
+ * YAML of a template by id. One lookup for the opening of the editor and for the
+ * select, so the select can never name a template whose text is missing from the
+ * editor (which is what "New stack" used to do).
+ */
+function templateYaml(id: string): string {
+  return COMPOSE_TEMPLATES.find((item) => item.id === id)?.yaml ?? "";
+}
+
 interface Stack {
   project: string;
   containers: DockerContainer[];
@@ -237,6 +246,8 @@ interface Stack {
 interface ComposePanelProps {
   distro: string;
   containers: DockerContainer[];
+  /** Projects with a saved file, from the snapshot (see `compose` in the store). */
+  savedProjects: string[];
   compose: ComposeTool;
   busy: boolean;
   onAction: (
@@ -253,6 +264,7 @@ interface ComposePanelProps {
 export function DockerComposePanel({
   distro,
   containers,
+  savedProjects,
   compose,
   busy,
   onAction,
@@ -269,8 +281,16 @@ export function DockerComposePanel({
       list.push(container);
       map.set(container.composeProject, list);
     }
-    return [...map.entries()].map(([project, members]) => ({ project, containers: members }));
-  }, [containers]);
+    // Labels are the only way to find a running stack, and containers only exist
+    // after `up`. Without the saved definitions a stack would vanish the moment
+    // it was written — and reappear only when it was started.
+    for (const project of savedProjects) {
+      if (!map.has(project)) map.set(project, []);
+    }
+    return [...map.entries()]
+      .map(([project, members]) => ({ project, containers: members }))
+      .sort((a, b) => a.project.localeCompare(b.project));
+  }, [containers, savedProjects]);
 
   const [editor, setEditor] = useState<{
     project: string;
@@ -320,6 +340,11 @@ export function DockerComposePanel({
         } else {
           setLogsLoading(false);
         }
+      })
+      .then(() => {
+        // Started: a stack with no log output yet sends nothing further, so
+        // holding the spinner until the first line would never release it.
+        if (!disposed) setLogsLoading(false);
       })
       .catch((raw) => {
         if (disposed) return;
@@ -399,7 +424,11 @@ export function DockerComposePanel({
           disabled={busy}
           onClick={() => {
             setEditorError(null);
-            setEditor({ project: "", content: "", isNew: true, template: "postgres" });
+            // The select opens on "postgres", so the editor has to hold that
+            // template's YAML: an empty textarea labelled with a template name
+            // saves nothing, and Save is disabled until it has text.
+            const template = "postgres";
+            setEditor({ project: "", content: templateYaml(template), isNew: true, template });
           }}
           data-testid="docker-compose-new"
         >
@@ -426,8 +455,12 @@ export function DockerComposePanel({
                   <div className="min-w-0">
                     <h3 className="text-sm font-semibold text-theme-text-primary truncate">{stack.project}</h3>
                     <p className="text-[11px] text-theme-text-muted">
-                      {t("compose.containersCount", { count: stack.containers.length })} ·{" "}
-                      {t("compose.runningCount", { count: running })}
+                      {stack.containers.length === 0
+                        ? t("compose.savedOnly")
+                        : `${t("compose.containersCount", { count: stack.containers.length })} · ${t(
+                            "compose.runningCount",
+                            { count: running },
+                          )}`}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -496,12 +529,12 @@ export function DockerComposePanel({
                   label={t("compose.template")}
                   value={editor.template}
                   onChange={(event) => {
-                    const template = COMPOSE_TEMPLATES.find((item) => item.id === event.target.value);
+                    const template = event.target.value;
                     setEditor({
                       ...editor,
-                      template: event.target.value,
-                      content: template ? template.yaml : "",
-                      project: editor.project || (template?.id ?? ""),
+                      template,
+                      content: templateYaml(template),
+                      project: editor.project || template,
                     });
                   }}
                   options={[
@@ -519,6 +552,9 @@ export function DockerComposePanel({
               onChange={(event) => setEditor({ ...editor, content: event.target.value })}
               data-testid="docker-compose-content"
             />
+            {editor.isNew && editor.template && (
+              <p className="text-[11px] text-theme-text-muted">{t("compose.templateNote")}</p>
+            )}
             <p className="text-[11px] text-theme-text-muted">{t("compose.saveNote")}</p>
             <div className="flex justify-end gap-2 border-t border-theme-border-primary pt-3">
               <Button variant="ghost" size="sm" onClick={() => setEditor(null)} disabled={saving}>

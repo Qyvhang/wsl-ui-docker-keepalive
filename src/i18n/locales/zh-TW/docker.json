@@ -11,7 +11,8 @@
     "noDistro": "未選擇發行版",
     "checking": "正在偵測 Docker…",
     "connected": "Docker {{version}}",
-    "unavailable": "Docker 引擎無法使用。"
+    "unavailable": "Docker 引擎無法使用。",
+    "recoveryHint": "引擎未執行。可在此修復：檢查 daemon.json 或重新啟動 Docker。"
   },
   "health": {
     "healthy": "健康",
@@ -273,7 +274,9 @@
     "logsTitle": "Logs — {{project}}",
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
-    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
+    "savedOnly": "已儲存，尚未啟動",
+    "templateNote": "範本連接埠僅發布至 127.0.0.1，密碼為佔位值；正式使用前請一併修改。"
   },
   "engineConfig": {
     "title": "daemon.json",

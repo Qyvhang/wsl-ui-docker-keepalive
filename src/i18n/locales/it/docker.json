@@ -11,7 +11,8 @@
     "noDistro": "Nessuna distribuzione selezionata",
     "checking": "Verifica di Docker…",
     "connected": "Docker {{version}}",
-    "unavailable": "Il motore Docker non è disponibile."
+    "unavailable": "Il motore Docker non è disponibile.",
+    "recoveryHint": "Il motore non è in esecuzione. Risolvi qui: controlla daemon.json o riavvia Docker."
   },
   "health": {
     "healthy": "Integro",
@@ -273,7 +274,9 @@
     "logsTitle": "Logs — {{project}}",
     "logsEmpty": "No log output yet.",
     "deleteTitle": "Delete stack",
-    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay."
+    "deleteMessage": "Stop the stack \"{{project}}\" and delete its Compose file? Containers and networks are removed; named volumes stay.",
+    "savedOnly": "Salvato, non ancora avviato",
+    "templateNote": "Le porte del modello pubblicano solo su 127.0.0.1 e usano password segnaposto; modificale entrambe prima dell'uso reale."
   },
   "engineConfig": {
     "title": "daemon.json",
