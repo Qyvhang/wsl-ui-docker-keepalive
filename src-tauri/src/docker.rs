@@ -9,7 +9,7 @@
 //! human-readable CLI tables. Detection is per distribution, so the same code
 //! works when several distros run their own Docker daemon.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -422,7 +422,15 @@ pub fn probe(distro: &str) -> DockerEngine {
 
 // ==================== Containers ====================
 
+/// Containers that still hold resources (and appear in `docker stats`): the
+/// CLI inspect `State.Running` flag disagrees with the list API for `paused`
+/// containers, so both paths derive this from the status string instead.
+fn state_is_running(state: &str) -> bool {
+    matches!(state, "running" | "paused")
+}
+
 fn parse_container(container: Value) -> DockerContainer {
+    let state = str_at(&container, "/State/Status").unwrap_or_else(|| "unknown".to_string());
     DockerContainer {
         id: str_at(&container, "/Id").unwrap_or_default(),
         name: str_at(&container, "/Name")
@@ -432,11 +440,8 @@ fn parse_container(container: Value) -> DockerContainer {
         image: str_at(&container, "/Config/Image")
             .or_else(|| str_at(&container, "/Image"))
             .unwrap_or_default(),
-        state: str_at(&container, "/State/Status").unwrap_or_else(|| "unknown".to_string()),
-        running: container
-            .pointer("/State/Running")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        running: state_is_running(&state),
+        state,
         health: str_at(&container, "/State/Health/Status"),
         compose_project: str_at(&container, "/Config/Labels/com.docker.compose.project"),
         compose_service: str_at(&container, "/Config/Labels/com.docker.compose.service"),
@@ -456,7 +461,7 @@ fn parse_container_http(container: &Value) -> DockerContainer {
             .trim_start_matches('/')
             .to_string(),
         image: str_at(container, "/Image").unwrap_or_default(),
-        running: state == "running",
+        running: state_is_running(&state),
         state,
         health: health_from_status(&str_at(container, "/Status").unwrap_or_default()),
         compose_project: str_at(container, "/Labels/com.docker.compose.project"),
@@ -1369,13 +1374,16 @@ pub enum StatsEvent {
 #[derive(Default)]
 struct StatsHub {
     streams: HashMap<String, StatsStream>,
-    /// Sessions whose stop arrived before their start finished spawning; the
-    /// late start consumes its entry here and discards itself. Exact ids (not
-    /// a high-water mark) so session-number reuse after a webview reload can
-    /// never be suppressed. Kept as a bounded set (oldest dropped) because a
-    /// stop for a start that errors out before registering would otherwise
-    /// leave the entry for the window's lifetime.
-    cancelled: HashMap<String, BTreeSet<u64>>,
+    /// Sessions with a start that has entered `docker_stats_start` but has not
+    /// registered or failed yet. A stop only records a cancellation while its
+    /// session is pending here, so stops for dead or already-registered
+    /// streams leave nothing behind that could suppress a reused id later.
+    pending: HashMap<String, HashSet<u64>>,
+    /// Sessions whose stop raced a pending start; the late start consumes its
+    /// exact entry at registration and discards itself. Entries are also
+    /// removed when their start fails before registering, so this map cannot
+    /// accumulate stale ids.
+    cancelled: HashMap<String, HashSet<u64>>,
     /// Bumped by `stop_all_stats_streams` (Docker window / app exit); a start
     /// that captured an older value belongs to a closed window and never
     /// registers.
@@ -1385,6 +1393,95 @@ struct StatsHub {
 static STATS_HUB: LazyLock<Mutex<StatsHub>> = LazyLock::new(|| Mutex::new(StatsHub::default()));
 static STATS_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+fn lock_hub() -> std::sync::MutexGuard<'static, StatsHub> {
+    STATS_HUB.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Removes the pending marker (and any cancellation recorded while this start
+/// was in flight) on every exit path of `docker_stats_start`, so a failed or
+/// discarded spawn can never leak a cancellation that suppresses a future
+/// stream reusing the session id.
+struct StartGuard {
+    distro: String,
+    session: u64,
+    /// Cleared once the stream is registered; until then the guard owns the
+    /// child and kills it on drop.
+    registered: bool,
+    child: Option<std::process::Child>,
+}
+
+impl StartGuard {
+    /// Marks the start as pending *before* any slow work so a stop that races
+    /// the spawn can record a cancellation for it.
+    fn begin(distro: String, session: u64) -> Self {
+        lock_hub()
+            .pending
+            .entry(distro.clone())
+            .or_default()
+            .insert(session);
+        Self {
+            distro,
+            session,
+            registered: false,
+            child: None,
+        }
+    }
+
+    /// Registration under one lock: reject a cancelled or stale-epoch start,
+    /// refuse to supersede a newer session, and take ownership of the child on
+    /// success. Returns `Some(replaced)` when this start became the current
+    /// stream, `None` when it must discard itself (the guard kills the child).
+    fn register(&mut self, generation: u64, epoch: u64) -> Option<Option<StatsStream>> {
+        let mut hub = lock_hub();
+        let stale_window = hub.epoch != epoch;
+        let was_cancelled = hub
+            .cancelled
+            .get_mut(&self.distro)
+            .is_some_and(|sessions| sessions.remove(&self.session));
+        if stale_window || was_cancelled {
+            return None;
+        }
+        if let Some(existing) = hub.streams.get(&self.distro) {
+            // A newer frontend session already owns the distro: this spawn is
+            // the stale racer and must not replace it.
+            if existing.session > self.session {
+                return None;
+            }
+        }
+        let child = self.child.take()?;
+        let replaced = hub.streams.insert(
+            self.distro.clone(),
+            StatsStream {
+                session: self.session,
+                generation,
+                child,
+            },
+        );
+        self.registered = true;
+        Some(replaced)
+    }
+}
+
+impl Drop for StartGuard {
+    fn drop(&mut self) {
+        let mut hub = lock_hub();
+        if let Some(sessions) = hub.pending.get_mut(&self.distro) {
+            sessions.remove(&self.session);
+        }
+        if !self.registered {
+            // The start never became the current stream: also forget any
+            // cancellation recorded for it.
+            if let Some(sessions) = hub.cancelled.get_mut(&self.distro) {
+                sessions.remove(&self.session);
+            }
+            if let Some(child) = self.child.take() {
+                drop(hub);
+                kill_child(child);
+            }
+        }
+    }
+}
+
 fn kill_child(mut child: std::process::Child) {
     let _ = child.kill();
     let _ = child.wait();
@@ -1392,25 +1489,24 @@ fn kill_child(mut child: std::process::Child) {
 
 /// Stop the stream owned by `session`. A stop for an older session leaves the
 /// newer stream alone; a stop that arrives while its start is still spawning
-/// records the session so the late start discards itself.
+/// records the cancellation (only then, so nothing stale accumulates) and the
+/// late start discards itself.
 fn stop_stats_stream(distro: &str, session: u64) {
     let stream = {
-        let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
+        let mut hub = lock_hub();
         let current = hub.streams.get(distro).map(|stream| stream.session);
         if current == Some(session) {
             hub.streams.remove(distro)
         } else {
-            let sessions = hub.cancelled.entry(distro.to_string()).or_default();
-            sessions.insert(session);
-            while sessions.len() > 32 {
-                // Frontend ids grow over time; drop the oldest, whose start has
-                // long since registered or failed.
-                let oldest = sessions
-                    .iter()
-                    .next()
-                    .copied()
-                    .unwrap_or_default();
-                sessions.remove(&oldest);
+            if hub
+                .pending
+                .get(distro)
+                .is_some_and(|sessions| sessions.contains(&session))
+            {
+                hub.cancelled
+                    .entry(distro.to_string())
+                    .or_default()
+                    .insert(session);
             }
             None
         }
@@ -1424,9 +1520,10 @@ fn stop_stats_stream(distro: &str, session: u64) {
 /// were still spawning when the window went away.
 pub fn stop_all_stats_streams() {
     let streams = {
-        let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
+        let mut hub = lock_hub();
         hub.epoch = hub.epoch.wrapping_add(1);
         hub.cancelled.clear();
+        hub.pending.clear();
         std::mem::take(&mut hub.streams)
     };
     for (_, stream) in streams {
@@ -1594,6 +1691,14 @@ pub fn docker_window_target() -> Option<String> {
         .clone()
 }
 
+/// Forget the requested distro when the Docker window closes, so a later
+/// re-open always starts from the card the user actually clicked.
+pub fn clear_docker_window_target() {
+    *DOCKER_WINDOW_TARGET
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = None;
+}
+
 #[tauri::command]
 pub async fn docker_snapshot(distro: String) -> Result<DockerSnapshot, DockerError> {
     tokio::task::spawn_blocking(move || load_snapshot(&distro))
@@ -1609,17 +1714,20 @@ pub async fn docker_stats_start(
 ) -> Result<(), DockerError> {
     tokio::task::spawn_blocking(move || -> Result<(), DockerError> {
         validate_distro(&distro)?;
-        ensure_distro_running(&distro)?;
         if session == 0 {
             return Err(DockerError::new(
                 DockerErrorKind::InvalidArgument,
                 "stats session id must be positive",
             ));
         }
+        ensure_distro_running(&distro)?;
 
+        // Mark the start pending before any slow work; the guard owns the
+        // child from spawn on and kills it if registration never happens.
+        let mut guard = StartGuard::begin(distro.clone(), session);
         // Capture the window epoch before the slow spawn so a shutdown that
         // happens while we spawn makes the registration below discard itself.
-        let epoch = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner()).epoch;
+        let epoch = lock_hub().epoch;
 
         let wsl_path = crate::settings::get_executable_paths().wsl;
         let mut command = crate::utils::wsl_command(&wsl_path);
@@ -1638,17 +1746,19 @@ pub async fn docker_stats_start(
                 format!("failed to start docker stats in '{}': {}", distro, error),
             )
         })?;
-        let Some(stdout) = child.stdout.take() else {
-            kill_child(child);
+        let stdout = child.stdout.take();
+        // Collect stderr so a stream that dies before its first sample can
+        // report why instead of silently yielding no numbers.
+        let stderr = child.stderr.take();
+        guard.child = Some(child);
+        let Some(stdout) = stdout else {
             return Err(DockerError::new(
                 DockerErrorKind::Wsl,
                 format!("docker stats in '{}' has no output pipe", distro),
             ));
         };
-        // Collect stderr so a stream that dies before its first sample can
-        // report why instead of silently yielding no numbers.
         let stderr_text = Arc::new(Mutex::new(String::new()));
-        let stderr_join = child.stderr.take().map(|stderr| {
+        let stderr_join = stderr.map(|stderr| {
             let sink = Arc::clone(&stderr_text);
             std::thread::spawn(move || {
                 let mut text = String::new();
@@ -1658,31 +1768,16 @@ pub async fn docker_stats_start(
         });
 
         let generation = STATS_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-        // Register only if this start still owns the window and this exact
-        // session was not already cancelled by a stop that raced the spawn.
-        let replaced = {
-            let mut hub = STATS_HUB.lock().unwrap_or_else(|e| e.into_inner());
-            let was_cancelled = hub
-                .cancelled
-                .get_mut(&distro)
-                .map(|sessions| sessions.remove(&session))
-                .unwrap_or(false);
-            if hub.epoch != epoch || was_cancelled {
-                drop(hub);
-                kill_child(child);
-                return Ok(());
+        // Register only if this start still owns the window, its exact session
+        // was not cancelled by a racing stop, and no newer session already
+        // holds the distro. Discarded starts kill their child via the guard.
+        match guard.register(generation, epoch) {
+            Some(replaced) => {
+                if let Some(old) = replaced {
+                    kill_child(old.child);
+                }
             }
-            hub.streams.insert(
-                distro.clone(),
-                StatsStream {
-                    session,
-                    generation,
-                    child,
-                },
-            )
-        };
-        if let Some(old) = replaced {
-            kill_child(old.child);
+            None => return Ok(()),
         }
 
         let stream_distro = distro.clone();
@@ -2311,6 +2406,67 @@ mod tests {
         assert_eq!(network.containers.len(), 1);
         assert_eq!(network.containers[0].name, "web");
         assert_eq!(network.containers[0].ipv4, "172.17.0.2");
+    }
+
+    #[test]
+    fn paused_containers_report_running_on_both_paths() {
+        let inspect: Value = serde_json::from_str(
+            r#"{"Id":"p1","Name":"/frozen","Config":{"Image":"nginx"},
+               "State":{"Status":"paused","Running":false,"Paused":true},
+               "NetworkSettings":{"Ports":{}}}"#,
+        )
+        .unwrap();
+        let list: Value = serde_json::from_str(
+            r#"{"Id":"p1","Names":["/frozen"],"Image":"nginx","State":"paused",
+               "Status":"Up (Paused)","Labels":{},"Ports":[]}"#,
+        )
+        .unwrap();
+
+        let cli = parse_container(inspect);
+        let http = parse_container_http(&list);
+
+        // The two snapshot paths must agree; the raw inspect `Running` flag is
+        // intentionally ignored in favour of the status string.
+        assert_eq!(cli.state, "paused");
+        assert_eq!(http.state, "paused");
+        assert_eq!(cli.running, http.running);
+        assert!(cli.running);
+    }
+
+    #[test]
+    fn cancelled_session_never_outlives_its_start() {
+        let distro = "guard-lifecycle-distro";
+        // A stop for a session that is neither the live stream nor a pending
+        // start records nothing, so a reused id cannot be permanently
+        // suppressed by a stale cancellation.
+        stop_stats_stream(distro, 12345);
+        assert!(lock_hub()
+            .cancelled
+            .get(distro)
+            .map_or(true, |s| s.is_empty()));
+
+        // A stop that races a pending start records the cancellation, and the
+        // unregistered start's guard then clears it on drop.
+        let guard = StartGuard::begin(distro.to_string(), 60);
+        assert!(lock_hub()
+            .pending
+            .get(distro)
+            .is_some_and(|s| s.contains(&60)));
+        stop_stats_stream(distro, 60);
+        assert!(lock_hub()
+            .cancelled
+            .get(distro)
+            .is_some_and(|s| s.contains(&60)));
+        drop(guard);
+        let hub = lock_hub();
+        assert!(hub
+            .pending
+            .get(distro)
+            .map_or(true, |s| s.is_empty()));
+        assert!(hub
+            .cancelled
+            .get(distro)
+            .map_or(true, |s| s.is_empty()));
     }
 
     #[test]

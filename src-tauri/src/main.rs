@@ -454,6 +454,7 @@ fn main() {
                 // Auxiliary windows (Docker) close normally.
                 if window.label() != "main" {
                     docker::stop_all_stats_streams();
+                    docker::clear_docker_window_target();
                     return;
                 }
                 let app_settings = settings::get_settings();
