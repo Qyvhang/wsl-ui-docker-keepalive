@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { dockerService } from "../services/dockerService";
 import { useDockerStore } from "../store/dockerStore";
 import { useSettingsStore } from "../store/settingsStore";
@@ -270,6 +270,75 @@ describe("DockerEnginePanel disk usage", () => {
       pending(usage);
       await Promise.resolve();
     });
+  });
+
+  it("does not stack disk reads while one is running", async () => {
+    // `df` walks every layer and can outlive the tick. Queueing each tick behind the last
+    // would turn a slow engine into a permanent backlog of expensive reads.
+    let finish: (value: DockerDiskUsage) => void = () => undefined;
+    vi.mocked(dockerService.engineConfigGet).mockResolvedValue("{}\n");
+    vi.mocked(dockerService.systemDf)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValue(usage);
+    render(<DockerEnginePanel distro="Ubuntu" containers={[]} busy={false} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(dockerService.systemDf).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      await Promise.resolve();
+    });
+    expect(dockerService.systemDf).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finish(usage);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      await Promise.resolve();
+    });
+    expect(dockerService.systemDf).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the newest figures when disk replies land out of order", async () => {
+    // The generation check only separates distributions; within one, two reads can be in
+    // flight (a tick and a click, or the read after a prune), and the slower one must not
+    // be allowed to answer last and overwrite the figures that arrived after it.
+    const older = deferred<DockerDiskUsage>();
+    const newer = deferred<DockerDiskUsage>();
+    vi.mocked(dockerService.engineConfigGet).mockResolvedValue("{}\n");
+    vi.mocked(dockerService.systemDf)
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+    render(<DockerEnginePanel distro="Ubuntu" containers={[]} busy={false} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.click(screen.getByTestId("docker-disk-refresh"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(dockerService.systemDf).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      newer.resolve({
+        entries: [{ kind: "buildCache", total: 3, active: 0, size: 10, reclaimable: 10 }],
+        totalSize: 10,
+        totalReclaimable: 10,
+      });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      older.resolve(usage);
+      await Promise.resolve();
+    });
+
+    const card = screen.getByTestId("docker-disk-usage");
+    expect(within(card).getByText("Build cache")).toBeInTheDocument();
   });
 });
 

@@ -293,20 +293,31 @@ export function DockerEnginePanel({
    * distribution's `/etc/docker/daemon.json`. That is a silent wrong-file write.
    */
   const generation = useRef(0);
+  /**
+   * Ordering *within* one distribution: the reload button, a distro switch and a focus
+   * read can overlap, and the slower of two replies must not land last and replace the
+   * file the newer one is showing.
+   */
+  const configSeq = useRef(0);
+  /** Same ordering for the disk figures, plus one read in flight at a time (`df` is slow). */
+  const diskSeq = useRef(0);
+  const diskInFlight = useRef(false);
 
   const loadConfig = useCallback(async () => {
     const at = generation.current;
+    const seq = ++configSeq.current;
+    const isCurrent = () => generation.current === at && configSeq.current === seq;
     setConfigLoading(true);
     setConfigError(null);
     try {
       const text = await dockerService.engineConfigGet(distro);
-      if (generation.current !== at) return;
+      if (!isCurrent()) return;
       setConfig(text.trim() ? text : "{}\n");
     } catch (raw) {
-      if (generation.current !== at) return;
+      if (!isCurrent()) return;
       setConfigError(normalizeDockerError(raw));
     } finally {
-      if (generation.current === at) setConfigLoading(false);
+      if (isCurrent()) setConfigLoading(false);
     }
   }, [distro]);
 
@@ -315,6 +326,11 @@ export function DockerEnginePanel({
     // file, not an error from the old engine, not the password field, and not a
     // response still in flight (which the bumped generation discards).
     generation.current += 1;
+    // A reply still in flight belongs to the distribution that is no longer shown, and its
+    // completion must not be allowed to hold the disk slot open for the new one.
+    configSeq.current += 1;
+    diskSeq.current += 1;
+    diskInFlight.current = false;
     setConfig("");
     setConfigError(null);
     setSaved(false);
@@ -332,19 +348,33 @@ export function DockerEnginePanel({
    * `silent` is used by the automatic refresh: showing the spinner every tick would
    * replace the figures the user is reading with a placeholder, which is worse than a
    * number that is a few seconds old.
+   *
+   * Two more things are needed because the tick, the focus handler, the prune follow-up and
+   * a click can all want a read and `df` is slow: only one read is in flight at a time (an
+   * automatic one arriving during another is dropped rather than stacking expensive work),
+   * and a reply may only apply if nothing newer has started — otherwise the first, slower
+   * answer lands last and replaces the figures it is standing on, including the fresh read
+   * after a prune.
    */
   const loadDisk = useCallback(
     async (silent = false) => {
+      if (silent && diskInFlight.current) return;
       const at = generation.current;
+      const seq = ++diskSeq.current;
+      diskInFlight.current = true;
       if (!silent) setDiskLoading(true);
       setDiskError(null);
+      const isCurrent = () => generation.current === at && diskSeq.current === seq;
       try {
         const usage = await dockerService.systemDf(distro);
-        if (generation.current === at) setDisk(usage);
+        if (isCurrent()) setDisk(usage);
       } catch (raw) {
-        if (generation.current === at) setDiskError(normalizeDockerError(raw));
+        if (isCurrent()) setDiskError(normalizeDockerError(raw));
       } finally {
-        if (generation.current === at && !silent) setDiskLoading(false);
+        if (isCurrent()) {
+          setDiskLoading(false);
+          diskInFlight.current = false;
+        }
       }
     },
     [distro],

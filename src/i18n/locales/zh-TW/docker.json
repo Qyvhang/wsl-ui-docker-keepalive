@@ -367,7 +367,7 @@
     },
     "reclaimable": "{{value}} reclaimable",
     "total": "Total {{size}}, {{reclaimable}} reclaimable",
-    "empty": "Use Refresh to read the disk usage.",
+    "empty": "尚無磁碟佔用資料，引擎回應後會自動讀取。",
     "pruneAll": "All unused images (-a)",
     "pruneVolumes": "Include volumes (--volumes)",
     "prune": "Prune",

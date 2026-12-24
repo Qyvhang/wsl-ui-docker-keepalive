@@ -367,7 +367,7 @@
     },
     "reclaimable": "可回收 {{value}}",
     "total": "合计 {{size}}，可回收 {{reclaimable}}",
-    "empty": "点击刷新读取磁盘占用。",
+    "empty": "暂无磁盘占用数据，引擎响应后会自动读取。",
     "pruneAll": "全部未使用镜像 (-a)",
     "pruneVolumes": "包含数据卷 (--volumes)",
     "prune": "清理",

@@ -554,3 +554,15 @@ Three more findings on the compose form, and two of them were damage done by the
 The pattern to keep: a guard has to be tested against the **normal** file as well as the exotic one. A check that only ever fires is invisible; a check that fires on ordinary input looks identical to a feature that is merely disabled, and the user's workaround — edit it in YAML — hides it completely. Three tests now pin the ordinary spellings down, and both fixes were verified by mutation (restoring the trim, or routing networks back through the item checker, fails exactly the new tests).
 
 954 vitest tests pass across 59 files, `tsc --noEmit` clean.
+## 31. Auto-refresh introduced a read that could overlap itself (2026-12-25)
+
+Making `docker system df` refresh on a timer (§29) meant a slow read could now be joined by another tick, a focus event or the prune follow-up. The panel checked only the distribution generation, which separates *distros*, not two reads of the same one — so the first, slower reply could land last and replace the figures that arrived after it, and a congested engine would accumulate a backlog of expensive reads.
+
+- One disk read in flight: an automatic refresh arriving during another is dropped rather than queued. The reply already in flight is no older than one started a second later would be.
+- A sequence counter alongside the generation, for both reads (`diskSeq`, `configSeq`): a reply may only apply if nothing newer has started. Ordering inside one distribution is a different problem from ordering across distributions, and the generation check could not express it.
+- A distribution switch bumps both counters and clears the in-flight flag, so an abandoned reply cannot hold the slot open for the new engine.
+- `disk.empty` was reworded from “Use Refresh to read the disk usage” — the card now reads itself, and telling people to click a button that is no longer the way is the sort of stale instruction that outlives the change.
+
+Two tests, each verified by mutation: removing the in-flight skip or reducing `isCurrent` to the generation check fails exactly those two. 956 vitest tests pass across 59 files, `tsc --noEmit` clean.
+
+Reviewing the same surface a day later, in short: the timer created the race. A guard that only ever fired on a click cannot cover a read that happens on its own.

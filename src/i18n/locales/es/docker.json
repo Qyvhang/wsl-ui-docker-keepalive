@@ -367,7 +367,7 @@
     },
     "reclaimable": "{{value}} reclaimable",
     "total": "Total {{size}}, {{reclaimable}} reclaimable",
-    "empty": "Use Refresh to read the disk usage.",
+    "empty": "Aún no hay uso de disco. Se lee cuando el motor responde.",
     "pruneAll": "All unused images (-a)",
     "pruneVolumes": "Include volumes (--volumes)",
     "prune": "Prune",

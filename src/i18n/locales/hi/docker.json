@@ -367,7 +367,7 @@
     },
     "reclaimable": "{{value}} reclaimable",
     "total": "Total {{size}}, {{reclaimable}} reclaimable",
-    "empty": "Use Refresh to read the disk usage.",
+    "empty": "अभी डिस्क उपयोग नहीं है। इंजन जवाब देते ही यह पढ़ा जाएगा।",
     "pruneAll": "All unused images (-a)",
     "pruneVolumes": "Include volumes (--volumes)",
     "prune": "Prune",
