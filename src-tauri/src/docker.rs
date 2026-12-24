@@ -375,51 +375,6 @@ fn ensure_distro_running(distro: &str) -> Result<(), DockerError> {
     }
 }
 
-// ==================== Probe ====================
-
-/// Check whether a distribution has a reachable Docker daemon.
-///
-/// Never fails: an unreachable engine is reported as `available: false` with
-/// the classified error, so a UI can list every distro in one pass.
-pub fn probe(distro: &str) -> DockerEngine {
-    if let Err(error) = validate_distro(distro) {
-        return DockerEngine {
-            distro: distro.to_string(),
-            available: false,
-            server_version: None,
-            error: Some(error),
-        };
-    }
-
-    if let Err(error) = ensure_distro_running(distro) {
-        return DockerEngine {
-            distro: distro.to_string(),
-            available: false,
-            server_version: None,
-            error: Some(error),
-        };
-    }
-
-    match run_docker(distro, &["info", "--format", "{{json .}}"]) {
-        Ok(stdout) => {
-            let value: Value = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
-            let server_version = str_at(&value, "/ServerVersion");
-            DockerEngine {
-                distro: distro.to_string(),
-                available: true,
-                server_version,
-                error: None,
-            }
-        }
-        Err(error) => DockerEngine {
-            distro: distro.to_string(),
-            available: false,
-            server_version: None,
-            error: Some(error),
-        },
-    }
-}
-
 // ==================== Containers ====================
 
 /// Containers that still hold resources (and appear in `docker stats`): the
@@ -875,6 +830,10 @@ pub struct DockerSnapshot {
     pub images: Vec<DockerImage>,
     pub volumes: Vec<DockerVolume>,
     pub networks: Vec<DockerNetwork>,
+    /// Lists that could not be read. The other sections still describe the
+    /// engine as of this one invocation, so a single broken query degrades its
+    /// own tab instead of blanking the whole page.
+    pub errors: Vec<DockerError>,
 }
 
 /// Fixed shell script (no user input): run each Docker query once and emit
@@ -938,8 +897,10 @@ dump() {
   name=$1; type=$2; shift 2
   ids=$("$@" 2>"$errfile")
   if [ $? -ne 0 ]; then
+    # Return, never exit: a failing list is that list's problem, and the
+    # sections after it still have to be reported.
     printf '@@%s:err\n%s\n' "$name" "$(cat "$errfile" 2>/dev/null)"
-    exit 0
+    return 0
   fi
   if [ -z "$ids" ]; then printf '@@%s:ok\n[]\n' "$name"; return 0; fi
   set -- $ids
@@ -955,7 +916,7 @@ dump() {
         err=$(cat "$errfile" 2>/dev/null)
         case "$err" in
           *"No such"*|*"no such"*) continue ;;
-          *) printf '@@%s:err\n%s\n' "$name" "$err"; exit 0 ;;
+          *) printf '@@%s:err\n%s\n' "$name" "$err"; return 0 ;;
         esac
       fi
       inner=$(printf '%s' "$chunk" | tr -d '\n')
@@ -1044,13 +1005,54 @@ fn snapshot_body<'a>(
     Ok(body)
 }
 
-fn snapshot_values(
+fn section_label(name: &str) -> &'static str {
+    match name {
+        "CONTAINERS" => "containers",
+        "IMAGES" => "images",
+        "VOLUMES" => "volumes",
+        "NETWORKS" => "networks",
+        _ => "resources",
+    }
+}
+
+/// Name the list an error came from: several lists can fail in one snapshot and
+/// the UI shows the errors as text, so each message has to say what is missing.
+fn section_error(distro: &str, name: &str, error: DockerError) -> DockerError {
+    DockerError::new(
+        error.kind,
+        format!(
+            "could not read {} in '{}': {}",
+            section_label(name),
+            distro,
+            error.message
+        ),
+    )
+}
+
+/// Read one resource list out of the snapshot. A section that failed (or never
+/// got written) is recorded in `errors` and yields an empty list, so the other
+/// lists and the engine state of the same invocation stay usable.
+fn section_values(
     distro: &str,
     sections: &[(String, String, String)],
     name: &str,
-    what: &str,
-) -> Result<Vec<Value>, DockerError> {
-    parse_inspect_array(snapshot_body(distro, sections, name)?, what)
+    read: impl FnOnce(&str) -> Result<Vec<Value>, DockerError>,
+    errors: &mut Vec<DockerError>,
+) -> Vec<Value> {
+    let body = match snapshot_body(distro, sections, name) {
+        Ok(body) => body,
+        Err(error) => {
+            errors.push(section_error(distro, name, error));
+            return Vec::new();
+        }
+    };
+    match read(body) {
+        Ok(values) => values,
+        Err(error) => {
+            errors.push(section_error(distro, name, error));
+            Vec::new()
+        }
+    }
 }
 
 fn parse_json_array(body: &str, what: &str) -> Result<Vec<Value>, DockerError> {
@@ -1133,20 +1135,23 @@ fn network_attachments(containers: &[Value]) -> HashMap<String, Vec<DockerNetwor
 fn snapshot_http_resources(
     distro: &str,
     sections: &[(String, String, String)],
-) -> Result<
-    (
-        Vec<DockerContainer>,
-        Vec<DockerImage>,
-        Vec<DockerVolume>,
-        Vec<DockerNetwork>,
-    ),
-    DockerError,
-> {
-    let containers =
-        parse_json_array(snapshot_body(distro, sections, "CONTAINERS")?, "containers")?;
-    let images = parse_json_array(snapshot_body(distro, sections, "IMAGES")?, "images")?;
-    let volumes = parse_volume_list(snapshot_body(distro, sections, "VOLUMES")?)?;
-    let networks = parse_json_array(snapshot_body(distro, sections, "NETWORKS")?, "networks")?;
+    errors: &mut Vec<DockerError>,
+) -> (
+    Vec<DockerContainer>,
+    Vec<DockerImage>,
+    Vec<DockerVolume>,
+    Vec<DockerNetwork>,
+) {
+    let containers = section_values(distro, sections, "CONTAINERS", |body| {
+        parse_json_array(body, "containers")
+    }, errors);
+    let images = section_values(distro, sections, "IMAGES", |body| {
+        parse_json_array(body, "images")
+    }, errors);
+    let volumes = section_values(distro, sections, "VOLUMES", parse_volume_list, errors);
+    let networks = section_values(distro, sections, "NETWORKS", |body| {
+        parse_json_array(body, "networks")
+    }, errors);
 
     let containers = dedupe_values(containers, "/Id");
     let attachments = network_attachments(&containers);
@@ -1164,7 +1169,7 @@ fn snapshot_http_resources(
         })
         .collect();
 
-    Ok((
+    (
         containers.iter().map(parse_container_http).collect(),
         dedupe_values(images, "/Id")
             .iter()
@@ -1175,48 +1180,50 @@ fn snapshot_http_resources(
             .map(parse_volume)
             .collect(),
         networks,
-    ))
+    )
 }
 
 fn snapshot_cli_resources(
     distro: &str,
     sections: &[(String, String, String)],
-) -> Result<
+    errors: &mut Vec<DockerError>,
+) -> (
+    Vec<DockerContainer>,
+    Vec<DockerImage>,
+    Vec<DockerVolume>,
+    Vec<DockerNetwork>,
+) {
+    let containers = section_values(distro, sections, "CONTAINERS", |body| {
+        parse_inspect_array(body, "container")
+    }, errors);
+    let images = section_values(distro, sections, "IMAGES", |body| {
+        parse_inspect_array(body, "image")
+    }, errors);
+    let volumes = section_values(distro, sections, "VOLUMES", |body| {
+        parse_inspect_array(body, "volume")
+    }, errors);
+    let networks = section_values(distro, sections, "NETWORKS", |body| {
+        parse_inspect_array(body, "network")
+    }, errors);
+
     (
-        Vec<DockerContainer>,
-        Vec<DockerImage>,
-        Vec<DockerVolume>,
-        Vec<DockerNetwork>,
-    ),
-    DockerError,
-> {
-    Ok((
-        dedupe_values(
-            snapshot_values(distro, sections, "CONTAINERS", "container")?,
-            "/Id",
-        )
-        .into_iter()
-        .map(parse_container)
-        .collect(),
-        dedupe_values(snapshot_values(distro, sections, "IMAGES", "image")?, "/Id")
+        dedupe_values(containers, "/Id")
+            .into_iter()
+            .map(parse_container)
+            .collect(),
+        dedupe_values(images, "/Id")
             .into_iter()
             .map(parse_image)
             .collect(),
-        dedupe_values(
-            snapshot_values(distro, sections, "VOLUMES", "volume")?,
-            "/Name",
-        )
-        .into_iter()
-        .map(parse_volume)
-        .collect(),
-        dedupe_values(
-            snapshot_values(distro, sections, "NETWORKS", "network")?,
-            "/Id",
-        )
-        .into_iter()
-        .map(parse_network)
-        .collect(),
-    ))
+        dedupe_values(volumes, "/Name")
+            .into_iter()
+            .map(parse_volume)
+            .collect(),
+        dedupe_values(networks, "/Id")
+            .into_iter()
+            .map(parse_network)
+            .collect(),
+    )
 }
 
 /// `docker images -aq` (and similar list commands) repeat an ID per tag, so
@@ -1290,16 +1297,18 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
             images: Vec::new(),
             volumes: Vec::new(),
             networks: Vec::new(),
+            errors: Vec::new(),
         });
     }
 
     let http = snapshot_section(&sections, "FORMAT")
         .map(|(_, status, _)| status == "http")
         .unwrap_or(false);
+    let mut errors = Vec::new();
     let (containers, images, volumes, networks) = if http {
-        snapshot_http_resources(distro, &sections)?
+        snapshot_http_resources(distro, &sections, &mut errors)
     } else {
-        snapshot_cli_resources(distro, &sections)?
+        snapshot_cli_resources(distro, &sections, &mut errors)
     };
 
     Ok(DockerSnapshot {
@@ -1308,6 +1317,7 @@ fn parse_snapshot(distro: &str, stdout: &str) -> Result<DockerSnapshot, DockerEr
         images,
         volumes,
         networks,
+        errors,
     })
 }
 
@@ -1340,6 +1350,7 @@ fn load_snapshot(distro: &str) -> Result<DockerSnapshot, DockerError> {
             images: Vec::new(),
             volumes: Vec::new(),
             networks: Vec::new(),
+            errors: Vec::new(),
         });
     }
 
@@ -1532,23 +1543,6 @@ pub fn stop_all_stats_streams() {
 }
 
 // ==================== Tauri commands ====================
-
-#[tauri::command]
-pub async fn docker_engine_status(distro: String) -> DockerEngine {
-    let target = distro.clone();
-    match tokio::task::spawn_blocking(move || probe(&target)).await {
-        Ok(engine) => engine,
-        Err(error) => DockerEngine {
-            distro,
-            available: false,
-            server_version: None,
-            error: Some(DockerError::new(
-                DockerErrorKind::CommandFailed,
-                error.to_string(),
-            )),
-        },
-    }
-}
 
 #[tauri::command]
 pub async fn docker_container_action(
@@ -1829,15 +1823,15 @@ pub async fn docker_stats_start(
                     .unwrap_or_else(|e| e.into_inner())
                     .trim()
                     .to_string();
-                let error = if message.is_empty() {
-                    DockerError::new(
-                        DockerErrorKind::CommandFailed,
-                        format!("docker stats in '{}' produced no data", stream_distro),
-                    )
-                } else {
-                    classify_failure(&stream_distro, &message, "")
-                };
-                let _ = on_event.send(StatsEvent::Error(error));
+                // `docker stats` exits quietly once nothing is running left,
+                // which is a healthy idle engine, not a failure: every real
+                // problem (daemon down, socket denied, CLI missing) writes to
+                // stderr. Staying silent here keeps the last snapshot's truth.
+                if !message.is_empty() {
+                    let _ = on_event.send(StatsEvent::Error(classify_failure(
+                        &stream_distro, &message, "",
+                    )));
+                }
             }
         });
 
@@ -2151,9 +2145,34 @@ mod tests {
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n",
         );
 
-        let error = parse_snapshot("Ubuntu", stdout).expect_err("section failure must surface");
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("section failure is still a snapshot");
 
-        assert_eq!(error.kind, DockerErrorKind::DaemonUnavailable);
+        assert!(snapshot.engine.available);
+        // The failed list is reported, not shown as an empty (truthful-looking)
+        // list, and the lists the script never reached are reported too.
+        assert!(snapshot.containers.is_empty());
+        assert_eq!(snapshot.errors.len(), 4);
+        assert_eq!(snapshot.errors[0].kind, DockerErrorKind::DaemonUnavailable);
+        assert!(snapshot.errors[0].message.contains("containers"));
+    }
+
+    #[test]
+    fn one_failing_list_does_not_discard_the_other_three() {
+        let stdout = concat!(
+            "@@ENGINE:ok\n{\"ServerVersion\":\"29.10.2\"}\n",
+            "@@CONTAINERS:ok\n[{\"Id\":\"c1\",\"Name\":\"/web\",\"State\":\"running\"}]\n",
+            "@@IMAGES:err\nError response from daemon: plugin volume-path failed\n",
+            "@@VOLUMES:ok\n[]\n",
+            "@@NETWORKS:ok\n[]\n",
+        );
+
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("snapshot should stay usable");
+
+        assert_eq!(snapshot.containers.len(), 1);
+        assert_eq!(snapshot.containers[0].name, "web");
+        assert!(snapshot.images.is_empty());
+        assert_eq!(snapshot.errors.len(), 1);
+        assert!(snapshot.errors[0].message.contains("images"));
     }
 
     #[test]
@@ -2166,9 +2185,10 @@ mod tests {
             "@@NETWORKS:ok\n[]\n",
         );
 
-        let error = parse_snapshot("Ubuntu", stdout).expect_err("bad JSON must not read as empty");
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("bad JSON must not read as empty");
 
-        assert_eq!(error.kind, DockerErrorKind::Parse);
+        assert_eq!(snapshot.errors.len(), 1);
+        assert_eq!(snapshot.errors[0].kind, DockerErrorKind::Parse);
     }
 
     #[test]
@@ -2234,10 +2254,14 @@ mod tests {
             // A truncated snapshot has no IMAGES/VOLUMES/NETWORKS sections.
         );
 
-        let error = parse_snapshot("Ubuntu", stdout).expect_err("missing sections must surface");
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("truncated snapshot still reports engine");
 
-        assert_eq!(error.kind, DockerErrorKind::CommandFailed);
-        assert!(error.message.contains("images section"));
+        // Truncation degrades each missing list on its own; the containers
+        // section that did arrive is still shown.
+        assert_eq!(snapshot.containers.len(), 0);
+        assert_eq!(snapshot.errors.len(), 3);
+        assert_eq!(snapshot.errors[0].kind, DockerErrorKind::CommandFailed);
+        assert!(snapshot.errors[0].message.contains("images section"));
     }
 
     #[test]
@@ -2354,6 +2378,7 @@ mod tests {
         let snapshot = parse_snapshot("Ubuntu", stdout).expect("http snapshot should parse");
 
         assert!(snapshot.engine.available);
+        assert!(snapshot.errors.is_empty());
         assert_eq!(snapshot.containers.len(), 1);
         assert_eq!(snapshot.containers[0].name, "web");
         assert_eq!(snapshot.containers[0].health.as_deref(), Some("healthy"));
@@ -2374,9 +2399,13 @@ mod tests {
             "@@NETWORKS:ok\n[]\n",
         );
 
-        let error = parse_snapshot("Ubuntu", stdout).expect_err("missing Volumes must surface");
+        let snapshot = parse_snapshot("Ubuntu", stdout).expect("malformed Volumes must not read as empty");
 
-        assert_eq!(error.kind, DockerErrorKind::Parse);
+        assert_eq!(snapshot.errors.len(), 1);
+        assert_eq!(snapshot.errors[0].kind, DockerErrorKind::Parse);
+        assert!(snapshot.errors[0].message.contains("volumes"));
+        // The lists that answered normally are untouched.
+        assert_eq!(snapshot.networks.len(), 0);
     }
 
     #[test]

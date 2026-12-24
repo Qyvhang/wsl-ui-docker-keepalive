@@ -40,6 +40,14 @@
     "wsl": "Could not run a command inside the distribution.",
     "distroNotRunning": "Start {{distro}}, then refresh."
   },
+  "setup": {
+    "commands": "Run these commands inside the distribution",
+    "copy": "Copy commands",
+    "copied": "Copied",
+    "openTerminal": "Open terminal in {{distro}}",
+    "docs": "Docker installation docs",
+    "terminalFailed": "Could not open a terminal for this distribution."
+  },
   "tab": {
     "containers": "Containers",
     "images": "Images",

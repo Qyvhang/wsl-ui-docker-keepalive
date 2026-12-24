@@ -9,6 +9,7 @@ A complete guide to managing your WSL distributions with WSL UI.
 - [Managing Distributions](#managing-distributions)
 - [Quick Actions](#quick-actions)
 - [Remote Desktop (xrdp)](#remote-desktop-xrdp)
+- [Docker Containers](#docker-containers)
 - [GPU Status & NVIDIA Containers](#gpu-status--nvidia-containers)
 - [Installing New Distributions](#installing-new-distributions)
 - [Linux Desktop Setup Scripts](#linux-desktop-setup-scripts)
@@ -149,6 +150,29 @@ If you click Remote Desktop on a distro where xrdp can't be found, you'll see a 
 ### Multi-distro port conflicts
 
 All WSL2 distributions share localhost, so each distro that runs xrdp needs its own port. The bundled setup scripts auto-shift to the next free port (3391, 3392, …) when 3390 is already in use. See [Issue #10](TROUBLESHOOTING.md) in the troubleshooting guide for how to assign per-distro ports manually.
+
+---
+
+## Docker Containers
+
+Every running distribution has a **Docker** button on its card. It opens a separate Docker window for that distribution: engine status, containers, images, volumes and networks, with start / stop / restart / resume / remove, log viewing and prune actions.
+
+### How the engine is reached
+
+- The app runs commands through `wsl.exe` inside the selected distribution and talks to that distribution's own Docker Engine over its local Unix socket (`/var/run/docker.sock`). There is no network connection, no background client and no password.
+- One refresh is one `sh -c` invocation — engine info plus all four resource lists — so the WSL startup cost is paid once. When `curl` is available and nothing overrides the Docker context, the lists are read straight from the Engine HTTP API; otherwise the app falls back to the `docker` CLI automatically.
+- Live CPU/memory comes from a single long-running `docker stats` stream per distribution, active only while the Containers tab is shown, the window is visible and something is running.
+- If a single list cannot be read, the rest of the page still shows and a warning names the list that failed.
+
+### Requirements
+
+- Docker Engine installed inside the distribution. Docker Desktop counts only for distributions where its WSL integration is enabled.
+- The daemon running — in a fresh distribution start it yourself (`sudo systemctl start docker`), because WSL does not start services at boot.
+- Your WSL user must be able to read and write the socket, normally by being a member of the `docker` group.
+
+### When Docker is not available
+
+The window then says why — Docker is not installed, the daemon is not running, or the socket denied access — and shows the matching commands with a **Copy** button, an **Open terminal in <distro>** button and a link to the Docker installation docs. The app never runs `sudo` and never handles a password: socket access is a file permission. See [Issue #35](TROUBLESHOOTING.md) for the full walkthrough, and **Help → Docker** inside the app.
 
 ---
 

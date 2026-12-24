@@ -609,7 +609,6 @@ fn main() {
             get_distro_gpu_status,
             check_nvidia_container_toolkit,
             // Docker commands
-            docker::docker_engine_status,
             docker::docker_container_action,
             docker::docker_container_logs,
             docker::docker_snapshot,

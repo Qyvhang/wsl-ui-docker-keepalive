@@ -36,6 +36,12 @@ export interface DockerStore {
   error: DockerError | null;
   /** Where the current error came from; silent refreshes only clear refresh errors. */
   errorOrigin: "refresh" | "action" | null;
+  /**
+   * Resource lists the last snapshot could not read. The snapshot still carries
+   * the lists that did work, so the page shows them with a warning naming the
+   * tab that is incomplete instead of failing the whole refresh.
+   */
+  snapshotErrors: DockerError[];
   /** Key of the action currently running (e.g. `container:stop:<id>`). */
   pendingAction: string | null;
   /** Internal owner id of the running action; guards against key collisions. */
@@ -119,6 +125,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
     loading: false,
     error: null,
     errorOrigin: null,
+    snapshotErrors: [],
     pendingAction: null,
     pendingOwner: 0,
     refreshInFlightToken: 0,
@@ -138,6 +145,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
         ...emptyResources(),
         error: null,
         errorOrigin: null,
+        snapshotErrors: [],
         loading: false,
         // An action bound to the previous distro can no longer apply to this
         // selection, so it must not block actions on the new one.
@@ -172,6 +180,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           set((state) => ({
             engine: snapshot.engine,
             ...emptyResources(),
+            snapshotErrors: [],
             loading: false,
             // A silent success clears only stale refresh errors, never an
             // action error the user has not seen yet.
@@ -182,12 +191,14 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           return;
         }
 
+        const snapshotErrors = snapshot.errors ?? [];
         set((state) => ({
           engine: snapshot.engine,
           containers: snapshot.containers,
           images: snapshot.images,
           volumes: snapshot.volumes,
           networks: snapshot.networks,
+          snapshotErrors,
           loading: false,
           ...(silent && state.errorOrigin === "refresh"
             ? { error: null, errorOrigin: null }
@@ -200,6 +211,8 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           loading: false,
           error,
           errorOrigin: "refresh",
+          // The whole snapshot failed; per-list warnings would be stale.
+          snapshotErrors: [],
           // Keep the unavailable panel meaningful even when the snapshot call
           // itself fails instead of returning `available: false`.
           engine: state.engine ?? { distro, available: false, serverVersion: null, error },

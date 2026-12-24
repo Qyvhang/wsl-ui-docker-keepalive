@@ -40,6 +40,14 @@
     "wsl": "Nie udało się uruchomić polecenia w dystrybucji.",
     "distroNotRunning": "Uruchom {{distro}}, a następnie odśwież."
   },
+  "setup": {
+    "commands": "Wykonaj te polecenia w dystrybucji",
+    "copy": "Kopiuj polecenia",
+    "copied": "Skopiowano",
+    "openTerminal": "Otwórz terminal w {{distro}}",
+    "docs": "Dokumentacja instalacji Dockera",
+    "terminalFailed": "Nie udało się otworzyć terminala dla tej dystrybucji."
+  },
   "tab": {
     "containers": "Kontenery",
     "images": "Obrazy",

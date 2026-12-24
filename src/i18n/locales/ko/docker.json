@@ -40,6 +40,14 @@
     "wsl": "배포판 내에서 명령을 실행할 수 없습니다.",
     "distroNotRunning": "{{distro}}을(를) 시작한 다음 새로 고침하세요."
   },
+  "setup": {
+    "commands": "이 배포판에서 다음 명령을 실행하세요",
+    "copy": "명령 복사",
+    "copied": "복사됨",
+    "openTerminal": "{{distro}} 터미널 열기",
+    "docs": "Docker 설치 문서",
+    "terminalFailed": "이 배포판의 터미널을 열 수 없습니다."
+  },
   "tab": {
     "containers": "컨테이너",
     "images": "이미지",

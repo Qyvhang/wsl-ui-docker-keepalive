@@ -40,6 +40,14 @@
     "wsl": "Dağıtımın içinde komut çalıştırılamadı.",
     "distroNotRunning": "{{distro}} uygulamasını başlatın, ardından yenileyin."
   },
+  "setup": {
+    "commands": "Bu komutları dağıtım içinde çalıştırın",
+    "copy": "Komutları kopyala",
+    "copied": "Kopyalandı",
+    "openTerminal": "{{distro}} içinde terminal aç",
+    "docs": "Docker kurulum belgeleri",
+    "terminalFailed": "Bu dağıtım için terminal açılamadı."
+  },
   "tab": {
     "containers": "Kapsayıcılar",
     "images": "İmajlar",

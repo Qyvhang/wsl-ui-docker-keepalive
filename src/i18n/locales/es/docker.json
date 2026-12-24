@@ -40,6 +40,14 @@
     "wsl": "No se pudo ejecutar un comando dentro de la distribución.",
     "distroNotRunning": "Inicia {{distro}} y luego actualiza."
   },
+  "setup": {
+    "commands": "Ejecuta estos comandos en la distribución",
+    "copy": "Copiar comandos",
+    "copied": "Copiado",
+    "openTerminal": "Abrir terminal en {{distro}}",
+    "docs": "Documentación de instalación de Docker",
+    "terminalFailed": "No se pudo abrir un terminal para esta distribución."
+  },
   "tab": {
     "containers": "Contenedores",
     "images": "Imágenes",

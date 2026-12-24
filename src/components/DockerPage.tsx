@@ -23,6 +23,8 @@ import type {
   StatsEvent,
 } from "../types/docker";
 import { dockerService, normalizeDockerError } from "../services/dockerService";
+import { wslService } from "../services/wslService";
+import { setupCommandsFor } from "./dockerSetup";
 import { useNotificationStore } from "../store/notificationStore";
 import { Button, IconButton } from "./ui/Button";
 import { Modal } from "./ui/Modal";
@@ -30,9 +32,12 @@ import { LoadingSpinner } from "./ui/States";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { NotificationBanner } from "./NotificationBanner";
 import {
+  CheckIcon,
   CloseIcon,
   ContainerIcon,
+  CopyIcon,
   ErrorCircleIcon,
+  ExternalLinkIcon,
   FolderIcon,
   GridIcon,
   NetworkIcon,
@@ -44,6 +49,9 @@ import {
   TrashIcon,
   WarningIcon,
 } from "./icons";
+
+/** Docker's own install docs — the same place the help dialog points to. */
+const DOCKER_DOCS_URL = "https://docs.docker.com/engine/install/";
 
 interface ConfirmState {
   /** The distro this dialog was opened for. */
@@ -125,6 +133,93 @@ function statsFor(
 /** Built-in Docker networks cannot be removed. */
 const BUILTIN_NETWORKS = new Set(["bridge", "host", "none"]);
 
+/**
+ * What to run inside the distribution so the engine becomes reachable. The
+ * remote-desktop flow does the same thing for xrdp: explain, hand over the
+ * commands and a terminal, and never run anything privileged from the app.
+ */
+function SetupCommands({
+  distro,
+  distroId,
+  kind,
+}: {
+  distro: string;
+  distroId?: string;
+  kind: string;
+}) {
+  const { t } = useTranslation("docker");
+  const [copied, setCopied] = useState(false);
+  const [terminalFailed, setTerminalFailed] = useState(false);
+  const commands = setupCommandsFor(kind);
+
+  const copy = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(commands);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // No clipboard permission in this webview: the block can still be
+      // selected by hand.
+      setCopied(false);
+    }
+  }, [commands]);
+
+  const openTerminal = useCallback(async () => {
+    try {
+      setTerminalFailed(false);
+      await wslService.openTerminal(distro, distroId);
+    } catch {
+      setTerminalFailed(true);
+    }
+  }, [distro, distroId]);
+
+  return (
+    <div className="mt-4" data-testid="docker-setup">
+      <p className="text-[11px] font-mono uppercase tracking-wider text-theme-text-muted">
+        {t("setup.commands")}
+      </p>
+      <pre className="mt-1 overflow-x-auto whitespace-pre rounded-md border border-theme-border-primary bg-theme-bg-primary px-3 py-2 font-mono text-[11px] text-theme-text-secondary">
+        {commands}
+      </pre>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void copy()}
+          icon={copied ? <CheckIcon size="sm" /> : <CopyIcon size="sm" />}
+          data-testid="docker-setup-copy"
+        >
+          {copied ? t("setup.copied") : t("setup.copy")}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => void openTerminal()}
+          icon={<TerminalIcon size="sm" />}
+          data-testid="docker-setup-terminal"
+        >
+          {t("setup.openTerminal", { distro })}
+        </Button>
+        <a
+          href={DOCKER_DOCS_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-1 text-xs text-theme-accent-primary hover:underline"
+          data-testid="docker-setup-docs"
+        >
+          {t("setup.docs")}
+          <ExternalLinkIcon size="sm" />
+        </a>
+      </div>
+      {terminalFailed && (
+        <p className="mt-2 text-xs text-theme-status-warning break-words">
+          {t("setup.terminalFailed")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function DockerPage() {
   const { t, i18n } = useTranslation("docker");
   const distributions = useDistroStore((s) => s.distributions);
@@ -141,6 +236,7 @@ export function DockerPage() {
   const networks = useDockerStore((s) => s.networks);
   const loading = useDockerStore((s) => s.loading);
   const error = useDockerStore((s) => s.error);
+  const snapshotErrors = useDockerStore((s) => s.snapshotErrors);
   const pendingAction = useDockerStore((s) => s.pendingAction);
   const setTab = useDockerStore((s) => s.setTab);
   const selectDistro = useDockerStore((s) => s.selectDistro);
@@ -156,6 +252,13 @@ export function DockerPage() {
   const runningDistros = useMemo(
     () => distributions.filter((d) => d.state === "Running").map((d) => d.name),
     [distributions],
+  );
+
+  // Registry id when the app knows it, so opening a terminal targets this
+  // distribution even if another one shares its name.
+  const distroId = useMemo(
+    () => distributions.find((d) => d.name === distro)?.id,
+    [distributions, distro],
   );
 
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
@@ -232,6 +335,12 @@ export function DockerPage() {
   // stopped distro would either start it or surface a pointless "not running"
   // error.
   const hasRunningContainers = containers.some((container) => container.running);
+  // With no engine to read there is nothing to watch: polling a distribution
+  // where Docker is missing or stopped would start a WSL shell every few
+  // seconds for the same answer. Coming back to the window refreshes at once
+  // (the focus handler below), so a slow poll only affects an idle window.
+  const engineUnavailable = engine !== null && !engine.available;
+  const refreshIntervalMs = engineUnavailable ? 120_000 : hasRunningContainers ? 10_000 : 30_000;
   useEffect(() => {
     if (!distro || !distroRunning || !windowVisible) return;
     const refreshSilently = () => {
@@ -242,16 +351,13 @@ export function DockerPage() {
       lastSilentRefreshAt.current = now;
       void useDockerStore.getState().refresh({ silent: true });
     };
-    const timer = window.setInterval(
-      refreshSilently,
-      hasRunningContainers ? 10000 : 30000,
-    );
+    const timer = window.setInterval(refreshSilently, refreshIntervalMs);
     window.addEventListener("focus", refreshSilently);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", refreshSilently);
     };
-  }, [distro, distroRunning, windowVisible, hasRunningContainers]);
+  }, [distro, distroRunning, windowVisible, refreshIntervalMs]);
 
   // A dialog opened against the previous distro must not stay open after the
   // selection changes; the resources it names belong to another engine.
@@ -862,6 +968,13 @@ export function DockerPage() {
                 <div className="mt-3 rounded-md bg-theme-bg-primary border border-theme-border-primary px-3 py-2 font-mono text-[11px] text-theme-text-muted">
                   {t(`hint.${engine?.error?.kind ?? "commandFailed"}`)}
                 </div>
+                {distro && (
+                  <SetupCommands
+                    distro={distro}
+                    distroId={distroId}
+                    kind={engine?.error?.kind ?? "commandFailed"}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -877,6 +990,27 @@ export function DockerPage() {
         {/* Ready */}
         {distroRunning && engine?.available && (
           <div data-testid="docker-content">
+            {/* One list failed while the others answered: show what is missing
+                instead of pretending the tab is empty. */}
+            {snapshotErrors.length > 0 && (
+              <div
+                className="mb-3 flex items-start gap-2 rounded-md border border-theme-status-warning/40 bg-theme-status-warning/10 px-3 py-2 text-xs"
+                role="status"
+                data-testid="docker-partial-warning"
+              >
+                <WarningIcon size="sm" className="text-theme-status-warning shrink-0 mt-0.5" />
+                <ul className="min-w-0 space-y-1">
+                  {snapshotErrors.map((listError) => (
+                    <li key={`${listError.kind}:${listError.message}`} className="break-words">
+                      <span className="font-mono uppercase tracking-wider text-theme-status-warning">
+                        {t(`errorKind.${listError.kind}`)}
+                      </span>
+                      <span className="ml-2 text-theme-text-secondary">{listError.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {renderTabBar()}
             {tab === "containers" && statsError && (
               <div

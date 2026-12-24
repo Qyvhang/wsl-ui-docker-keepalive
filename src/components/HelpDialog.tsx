@@ -22,6 +22,7 @@ import {
 } from "./icons";
 import { getVersion } from "@tauri-apps/api/app";
 import { open } from "@tauri-apps/plugin-shell";
+import { DOCKER_SETUP_INSTALL } from "./dockerSetup";
 
 interface HelpDialogProps {
   onClose: () => void;
@@ -258,11 +259,7 @@ export function HelpDialog({ onClose }: HelpDialogProps) {
                 </h4>
                 <p className="text-theme-text-secondary">{t('docker.setupText')}</p>
                 <pre className="mt-2 p-3 rounded-lg bg-theme-bg-tertiary/50 font-mono text-xs text-theme-text-secondary overflow-x-auto">
-{`sudo apt-get update && sudo apt-get install -y docker.io curl
-sudo systemctl enable --now docker
-sudo usermod -aG docker $USER
-# re-enter the distribution (e.g. wsl --terminate Ubuntu) so the group applies
-docker info >/dev/null && echo OK   # should succeed without sudo`}
+{DOCKER_SETUP_INSTALL}
                 </pre>
               </div>
             </HelpSection>

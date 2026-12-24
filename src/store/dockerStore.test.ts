@@ -40,6 +40,7 @@ function resetStore() {
     images: [],
     volumes: [],
     networks: [],
+    snapshotErrors: [],
     loading: false,
     error: null,
     errorOrigin: null,
@@ -59,6 +60,7 @@ describe("dockerStore", () => {
       images: [],
       volumes: [],
       networks: [],
+      errors: [],
     });
   });
 
@@ -117,6 +119,7 @@ describe("dockerStore", () => {
       images: [],
       volumes: [],
       networks: [],
+      errors: [],
     });
     useDockerStore.setState({
       distro: "Ubuntu",
@@ -188,6 +191,7 @@ describe("dockerStore", () => {
       images: [],
       volumes: [],
       networks: [],
+      errors: [],
     });
     let resolveFirst!: (snapshot: DockerSnapshot) => void;
     service.snapshot
@@ -235,6 +239,7 @@ describe("dockerStore", () => {
       images: [],
       volumes: [],
       networks: [],
+      errors: [],
     });
     await pending;
 
@@ -318,6 +323,7 @@ describe("dockerStore", () => {
       images: [],
       volumes: [],
       networks: [],
+      errors: [],
     });
     await pending;
     expect(useDockerStore.getState().engine?.available).toBe(true);
@@ -361,5 +367,62 @@ describe("dockerStore", () => {
     finishDebian();
     await debian;
     expect(useDockerStore.getState().pendingAction).toBeNull();
+  });
+  it("keeps the lists that answered when a single list fails", async () => {
+    service.snapshot.mockResolvedValue({
+      engine: ubuntuEngine,
+      containers: [
+        {
+          id: "abc",
+          name: "web",
+          image: "nginx",
+          state: "running",
+          running: true,
+          health: null,
+          composeProject: null,
+          composeService: null,
+          ports: [],
+        },
+      ],
+      images: [],
+      volumes: [],
+      networks: [],
+      errors: [
+        { kind: "commandFailed", message: "could not read images in 'Ubuntu': plugin failed" },
+      ],
+    });
+    useDockerStore.setState({ distro: "Ubuntu" });
+
+    await useDockerStore.getState().refresh();
+
+    const state = useDockerStore.getState();
+    expect(state.containers).toHaveLength(1);
+    expect(state.snapshotErrors).toHaveLength(1);
+    // A partial snapshot is not a failed refresh: the page keeps its data.
+    expect(state.error).toBeNull();
+  });
+
+  it("clears per-list warnings once every list answers again", async () => {
+    useDockerStore.setState({
+      distro: "Ubuntu",
+      snapshotErrors: [{ kind: "commandFailed", message: "could not read volumes in 'Ubuntu'" }],
+    });
+    service.snapshot.mockResolvedValueOnce({
+      engine: ubuntuEngine,
+      containers: [],
+      images: [],
+      volumes: [],
+      networks: [],
+      errors: [
+        { kind: "commandFailed", message: "could not read volumes in 'Ubuntu': plugin failed" },
+      ],
+    });
+
+    await useDockerStore.getState().refresh({ silent: true });
+    expect(useDockerStore.getState().snapshotErrors).toHaveLength(1);
+
+    // beforeEach installs a clean snapshot, so the next refresh is complete.
+    await useDockerStore.getState().refresh({ silent: true });
+    expect(useDockerStore.getState().snapshotErrors).toEqual([]);
   });
 });

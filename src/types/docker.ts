@@ -81,6 +81,11 @@ export interface DockerSnapshot {
   images: DockerImage[];
   volumes: DockerVolume[];
   networks: DockerNetwork[];
+  /**
+   * Resource lists this snapshot could not read. The lists that did answer
+   * still describe the same engine, so a partial snapshot keeps them.
+   */
+  errors: DockerError[];
 }
 
 export interface DockerLogs {

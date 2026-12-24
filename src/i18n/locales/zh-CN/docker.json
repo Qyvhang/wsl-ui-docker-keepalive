@@ -40,6 +40,14 @@
     "wsl": "无法在发行版内执行命令。",
     "distroNotRunning": "请先启动 {{distro}}，然后刷新。"
   },
+  "setup": {
+    "commands": "在发行版内执行以下命令",
+    "copy": "复制命令",
+    "copied": "已复制",
+    "openTerminal": "在 {{distro}} 中打开终端",
+    "docs": "Docker 安装文档",
+    "terminalFailed": "无法为该发行版打开终端。"
+  },
   "tab": {
     "containers": "容器",
     "images": "镜像",

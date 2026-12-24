@@ -40,6 +40,14 @@
     "wsl": "Ein Befehl konnte nicht in der Distribution ausgeführt werden.",
     "distroNotRunning": "{{distro}} starten und dann aktualisieren."
   },
+  "setup": {
+    "commands": "Diese Befehle in der Distribution ausführen",
+    "copy": "Befehle kopieren",
+    "copied": "Kopiert",
+    "openTerminal": "Terminal in {{distro}} öffnen",
+    "docs": "Docker-Installationsdoku",
+    "terminalFailed": "Terminal für diese Distribution konnte nicht geöffnet werden."
+  },
   "tab": {
     "containers": "Container",
     "images": "Images",

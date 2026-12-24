@@ -40,6 +40,14 @@
     "wsl": "ディストリビューション内でコマンドを実行できませんでした。",
     "distroNotRunning": "{{distro}}を起動してから、更新してください。"
   },
+  "setup": {
+    "commands": "これらをディストリビューション内で実行してください",
+    "copy": "コマンドをコピー",
+    "copied": "コピーしました",
+    "openTerminal": "{{distro}} のターミナルを開く",
+    "docs": "Docker インストールドキュメント",
+    "terminalFailed": "このディストリビューションのターミナルを開けませんでした。"
+  },
   "tab": {
     "containers": "コンテナ",
     "images": "イメージ",

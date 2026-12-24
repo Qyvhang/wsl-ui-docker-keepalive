@@ -87,21 +87,12 @@ function DistroCardComponent({ distro, index = 0 }: DistroCardProps) {
     const requestId = ++latestDockerOpenRequest;
     setDockerChecking(true);
     try {
-      const engine = await dockerService.engineStatus(distro.name);
-      // Drop stale results: a newer click elsewhere or leaving the page wins.
-      if (requestId !== latestDockerOpenRequest || !mountedRef.current) return;
-      if (engine.available) {
-        await dockerService.openWindow(distro.name);
-        return;
-      }
-      const kind = engine.error?.kind ?? "commandFailed";
-      addNotification({
-        type: "error",
-        title: tDocker("card.unavailableTitle", { distro: distro.name }),
-        message: [tDocker(`errorKind.${kind}`), tDocker(`hint.${kind}`), engine.error?.message]
-          .filter(Boolean)
-          .join(" · "),
-      });
+      // Open the window straight away instead of probing first: the Docker page
+      // reads the engine once for everything (status and lists), so a separate
+      // probe here would double the work. When the engine is unreachable the
+      // page says why — not installed, daemon down, or socket denied — and hands
+      // over the commands, a terminal in that distro and the Docker docs.
+      await dockerService.openWindow(distro.name);
     } catch (raw) {
       if (requestId !== latestDockerOpenRequest || !mountedRef.current) return;
       const error = normalizeDockerError(raw);

@@ -5,7 +5,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   ContainerActionName,
-  DockerEngine,
   DockerError,
   DockerErrorKind,
   DockerLogs,
@@ -79,9 +78,6 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const dockerService = {
-  engineStatus: (distro: string) =>
-    call<DockerEngine>("docker_engine_status", { distro }),
-
   /** Engine probe plus all resource lists in one WSL invocation. */
   snapshot: (distro: string) => call<DockerSnapshot>("docker_snapshot", { distro }),
 

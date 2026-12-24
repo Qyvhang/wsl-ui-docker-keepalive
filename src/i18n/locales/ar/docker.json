@@ -40,6 +40,14 @@
     "wsl": "تعذّر تشغيل أمر داخل التوزيعة.",
     "distroNotRunning": "شغّل {{distro}}، ثم حدّث."
   },
+  "setup": {
+    "commands": "نفّذ هذه الأوامر داخل التوزيع",
+    "copy": "نسخ الأوامر",
+    "copied": "تم النسخ",
+    "openTerminal": "فتح الطرفية في {{distro}}",
+    "docs": "وثائق تثبيت Docker",
+    "terminalFailed": "تعذّر فتح الطرفية لهذا التوزيع."
+  },
   "tab": {
     "containers": "الحاويات",
     "images": "الصور",
