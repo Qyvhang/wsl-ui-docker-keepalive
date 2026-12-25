@@ -545,6 +545,31 @@ impl WslCommandExecutor for RealWslExecutor {
         }
     }
 
+    fn exec_program(
+        &self,
+        distro: &str,
+        id: Option<&str>,
+        program: &str,
+        args: &[&str],
+    ) -> Result<CommandOutput, WslError> {
+        // `-e` / `--exec` skips the distro's default shell. Note that `--` does
+        // NOT: `wsl -d X -- echo 'A;B'` runs `echo` through bash and splits on
+        // the semicolon. Every argument is passed as its own argv element.
+        // execute() applies the configured default timeout.
+        match id.filter(|_| supports_distribution_id()) {
+            Some(guid) => {
+                let mut argv: Vec<&str> = vec!["--distribution-id", guid, "--exec", program];
+                argv.extend_from_slice(args);
+                self.execute(&argv)
+            }
+            None => {
+                let mut argv: Vec<&str> = vec!["-d", distro, "--exec", program];
+                argv.extend_from_slice(args);
+                self.execute(&argv)
+            }
+        }
+    }
+
     fn exec_with_timeout(&self, distro: &str, id: Option<&str>, command: &str, timeout_secs: u64) -> Result<CommandOutput, WslError> {
         let timeout = Duration::from_secs(timeout_secs);
         // Use --distribution-id if available and supported for more reliable identification
