@@ -83,10 +83,31 @@ same notes and a one-time setup snippet.
 - Disk usage (`docker system df`) with one-click prune for images, containers,
   volumes and build cache
 
+## Keep Running (keep-alive)
+
+Each distribution card has a **Keep running** switch (persisted in
+`AppSettings.keepAliveDistros`).
+
+- When enabled and the distribution is running, WSL UI holds one hidden
+  `wsl.exe -d <distro> --exec /bin/sh -c "while :; do sleep 3600; done"` session
+  so WSL's idle timeout does not stop the distribution while WSL UI is open.
+- Enabling the switch on a stopped distribution only records the preference — it
+  **never starts a stopped distribution**, and launching WSL UI never starts any
+  distribution. Start it yourself (card **Start**, a terminal, or an external
+  `wsl` command) and the hidden session attaches automatically.
+- Stopping the distribution, force-stop, shutdown all, deleting it, switching the
+  toggle off, or quitting WSL UI releases the session; WSL then returns to its
+  normal idle countdown.
+- When `.wslconfig` already disables WSL idle timeouts, holding is skipped.
+
+See the screenshot above: the **Keep running** toggle sits at the bottom of each
+distribution card.
+
 ## Core WSL UI Features
 
 - **Dashboard** — View all distributions with real-time status, CPU, memory, and disk usage
 - **Quick Actions** — Terminal, Remote Desktop, file explorer, IDE, Docker, restart, export, clone
+- **Keep running** — Hold a hidden WSL session so a running distribution is not stopped by WSL's idle timeout
 - **Install from Anywhere** — Microsoft Store, Docker/Podman images, LXC catalog, custom URLs
 - **Backup & Restore** — Export, import, and clone distributions
 - **Custom Actions** — Define reusable commands with variable substitution
