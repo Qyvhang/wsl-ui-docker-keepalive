@@ -158,8 +158,8 @@ This fork does not publish prebuilt binaries; build it from source below.
 fallback), [Rust](https://rustup.rs/), Windows (not WSL)
 
 ```bash
-git clone https://github.com/Qyvhang/wsl-ui-docker.git
-cd wsl-ui-docker
+git clone https://github.com/Qyvhang/wsl-ui-docker-keepalive.git
+cd wsl-ui-docker-keepalive
 npm install
 npm run tauri dev
 ```
