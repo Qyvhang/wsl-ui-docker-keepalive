@@ -1,0 +1,135 @@
+{
+  "title": "Docker kapsayıcıları",
+  "subtitle": "WSL dağıtımlarınızda çalışan Docker motorlarını yönetin",
+  "distro": "Dağıtım",
+  "noRunningDistro": "Çalışan dağıtım yok",
+  "refresh": "Yenile",
+  "loading": "Yükleniyor…",
+  "dismiss": "Yok say",
+  "close": "Kapat",
+  "engine": {
+    "noDistro": "Dağıtım seçilmedi",
+    "checking": "Docker kontrol ediliyor…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Docker motoru kullanılamıyor."
+  },
+  "health": {
+    "healthy": "Sağlıklı",
+    "unhealthy": "Sağlıksız",
+    "starting": "Başlatılıyor"
+  },
+  "errorKind": {
+    "notInstalled": "Docker yüklü değil",
+    "daemonUnavailable": "Docker daemon çalışmıyor",
+    "permissionDenied": "İzin reddedildi",
+    "timeout": "Docker komutu zaman aşımına uğradı",
+    "invalidArgument": "Geçersiz bağımsız değişken",
+    "commandFailed": "Docker komutu başarısız oldu",
+    "parse": "Beklenmeyen Docker çıktısı",
+    "wsl": "WSL hatası",
+    "distroNotRunning": "Dağıtım çalışmıyor"
+  },
+  "hint": {
+    "notInstalled": "Docker Engine'i dağıtımın içine yükleyin, ardından yenileyin.",
+    "daemonUnavailable": "Docker hizmetini dağıtımın içinde başlatın, ör. sudo systemctl start docker",
+    "permissionDenied": "Kullanıcınızı docker grubuna ekleyin (sudo usermod -aG docker $USER) ve dağıtımı yeniden başlatın.",
+    "timeout": "Dağıtım zamanında yanıt vermedi. Daemon'un sağlıklı olduğunu kontrol edip yeniden deneyin.",
+    "invalidArgument": "İstek değeri Docker'a ulaşmadan reddedildi.",
+    "commandFailed": "Docker bir hata bildirdi; yukarıdaki iletiye bakın.",
+    "parse": "Docker beklenmeyen bir biçimde çıktı döndürdü.",
+    "wsl": "Dağıtımın içinde komut çalıştırılamadı.",
+    "distroNotRunning": "{{distro}} uygulamasını başlatın, ardından yenileyin."
+  },
+  "setup": {
+    "commands": "Bu komutları dağıtım içinde çalıştırın",
+    "copy": "Komutları kopyala",
+    "copied": "Kopyalandı",
+    "openTerminal": "{{distro}} içinde terminal aç",
+    "docs": "Docker kurulum belgeleri",
+    "terminalFailed": "Bu dağıtım için terminal açılamadı."
+  },
+  "tab": {
+    "containers": "Kapsayıcılar",
+    "images": "İmajlar",
+    "volumes": "Birimler",
+    "networks": "Ağlar"
+  },
+  "state": {
+    "running": "Çalışıyor",
+    "paused": "Duraklatıldı",
+    "exited": "Çıktı",
+    "created": "Oluşturuldu",
+    "restarting": "Yeniden başlatılıyor",
+    "dead": "Ölü"
+  },
+  "action": {
+    "start": "Başlat",
+    "stop": "Durdur",
+    "restart": "Yeniden başlat",
+    "logs": "Günlükler",
+    "delete": "Sil",
+    "unpause": "Devam ettir"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Bellek"
+  },
+  "column": {
+    "name": "Ad",
+    "id": "ID",
+    "size": "Boyut",
+    "created": "Oluşturulma",
+    "actions": "İşlemler"
+  },
+  "containers": {
+    "empty": "Bu dağıtımda kapsayıcı bulunamadı.",
+    "noPorts": "Yayımlanmış bağlantı noktası yok",
+    "deleteTitle": "Kapsayıcıyı sil",
+    "deleteMessage": "\"{{name}}\" kapsayıcısı silinsin mi? Çalışan kapsayıcılar durdurulur ve kaldırılır."
+  },
+  "images": {
+    "empty": "Bu dağıtımda imaj bulunamadı.",
+    "dangling": "Sahipsiz",
+    "prune": "Sahipsizleri temizle",
+    "pruneTitle": "Sahipsiz imajları temizle",
+    "pruneMessage": "Tüm sahipsiz (etiketsiz) imajlar kaldırılsın mı?",
+    "deleteTitle": "İmajı sil",
+    "deleteMessage": "\"{{name}}\" imajı silinsin mi?",
+    "deleteAllTags": "Bu imajı sildiğinizde tüm etiketleri kaldırılacaktır."
+  },
+  "volumes": {
+    "empty": "Bu dağıtımda birim bulunamadı.",
+    "prune": "Kullanılmayanları temizle",
+    "pruneTitle": "Kullanılmayan birimleri temizle",
+    "pruneMessage": "Hiçbir kapsayıcı tarafından kullanılmayan birimler kaldırılsın mı?",
+    "deleteTitle": "Birimi sil",
+    "deleteMessage": "\"{{name}}\" birimi silinsin mi?"
+  },
+  "networks": {
+    "empty": "Bu dağıtımda ağ bulunamadı.",
+    "internal": "Dahili",
+    "noContainers": "Bağlı kapsayıcı yok",
+    "builtin": "Yerleşik ağ (kaldırılamaz)",
+    "deleteTitle": "Ağı sil",
+    "deleteMessage": "\"{{name}}\" ağı silinsin mi?"
+  },
+  "logs": {
+    "title": "Günlükler — {{name}}",
+    "tail": "Satır",
+    "empty": "Günlük çıktısı yok."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Önce {{distro}} dağıtımını başlatın, ardından Docker kapsayıcılarını açın.",
+    "unavailableTitle": "{{distro}} içinde Docker kullanılamıyor"
+  },
+  "prune": {
+    "imagesDone": "Sahipsiz imajlar temizlendi",
+    "volumesDone": "Kullanılmayan birimler temizlendi",
+    "nothing": "Kaldırılacak öğe yok."
+  },
+  "empty": {
+    "noDistroTitle": "Çalışan WSL dağıtımı yok",
+    "noDistroHint": "Ana sayfada Docker yüklü bir dağıtım başlatın, sonra buraya dönün."
+  }
+}

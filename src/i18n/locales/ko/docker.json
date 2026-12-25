@@ -1,0 +1,135 @@
+{
+  "title": "Docker 컨테이너",
+  "subtitle": "WSL 배포판 내에서 실행 중인 Docker 엔진을 관리합니다",
+  "distro": "배포판",
+  "noRunningDistro": "실행 중인 배포판 없음",
+  "refresh": "새로 고침",
+  "loading": "불러오는 중…",
+  "dismiss": "닫기",
+  "close": "닫기",
+  "engine": {
+    "noDistro": "선택된 배포판이 없습니다",
+    "checking": "Docker 확인 중…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Docker 엔진을 사용할 수 없습니다."
+  },
+  "health": {
+    "healthy": "정상",
+    "unhealthy": "비정상",
+    "starting": "시작 중"
+  },
+  "errorKind": {
+    "notInstalled": "Docker가 설치되어 있지 않습니다",
+    "daemonUnavailable": "Docker 데몬이 실행 중이 아닙니다",
+    "permissionDenied": "권한이 거부되었습니다",
+    "timeout": "Docker 명령 시간이 초과되었습니다",
+    "invalidArgument": "잘못된 인수입니다",
+    "commandFailed": "Docker 명령이 실패했습니다",
+    "parse": "예상치 못한 Docker 출력입니다",
+    "wsl": "WSL 오류",
+    "distroNotRunning": "배포판이 실행 중이 아닙니다"
+  },
+  "hint": {
+    "notInstalled": "배포판에 Docker Engine을 설치한 후 새로 고침하세요.",
+    "daemonUnavailable": "배포판 내에서 Docker 서비스를 시작하세요. 예: sudo systemctl start docker",
+    "permissionDenied": "사용자를 docker 그룹에 추가하고(sudo usermod -aG docker $USER) 배포판을 다시 시작하세요.",
+    "timeout": "배포판이 제시간에 응답하지 않았습니다. 데몬이 정상인지 확인한 후 다시 시도하세요.",
+    "invalidArgument": "요청 값이 Docker에 도달하기 전에 거부되었습니다.",
+    "commandFailed": "Docker에서 오류가 발생했습니다. 위 메시지를 확인하세요.",
+    "parse": "Docker가 예상치 못한 형식으로 출력을 반환했습니다.",
+    "wsl": "배포판 내에서 명령을 실행할 수 없습니다.",
+    "distroNotRunning": "{{distro}}을(를) 시작한 다음 새로 고침하세요."
+  },
+  "setup": {
+    "commands": "이 배포판에서 다음 명령을 실행하세요",
+    "copy": "명령 복사",
+    "copied": "복사됨",
+    "openTerminal": "{{distro}} 터미널 열기",
+    "docs": "Docker 설치 문서",
+    "terminalFailed": "이 배포판의 터미널을 열 수 없습니다."
+  },
+  "tab": {
+    "containers": "컨테이너",
+    "images": "이미지",
+    "volumes": "볼륨",
+    "networks": "네트워크"
+  },
+  "state": {
+    "running": "실행 중",
+    "paused": "일시 중지됨",
+    "exited": "종료됨",
+    "created": "생성됨",
+    "restarting": "다시 시작 중",
+    "dead": "중지됨"
+  },
+  "action": {
+    "start": "시작",
+    "stop": "중지",
+    "restart": "다시 시작",
+    "logs": "로그",
+    "delete": "삭제",
+    "unpause": "재개"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "메모리"
+  },
+  "column": {
+    "name": "이름",
+    "id": "ID",
+    "size": "크기",
+    "created": "생성일",
+    "actions": "작업"
+  },
+  "containers": {
+    "empty": "이 배포판에서 컨테이너를 찾을 수 없습니다.",
+    "noPorts": "게시된 포트 없음",
+    "deleteTitle": "컨테이너 삭제",
+    "deleteMessage": "컨테이너 \"{{name}}\"을(를) 삭제할까요? 실행 중인 컨테이너는 중지된 후 제거됩니다."
+  },
+  "images": {
+    "empty": "이 배포판에서 이미지를 찾을 수 없습니다.",
+    "dangling": "댕글링",
+    "prune": "댕글링 정리",
+    "pruneTitle": "댕글링 이미지 정리",
+    "pruneMessage": "모든 댕글링(태그 없는) 이미지를 제거할까요?",
+    "deleteTitle": "이미지 삭제",
+    "deleteMessage": "이미지 \"{{name}}\"을(를) 삭제할까요?",
+    "deleteAllTags": "이 이미지를 삭제하면 이 이미지의 모든 태그가 제거됩니다."
+  },
+  "volumes": {
+    "empty": "이 배포판에서 볼륨을 찾을 수 없습니다.",
+    "prune": "미사용 정리",
+    "pruneTitle": "미사용 볼륨 정리",
+    "pruneMessage": "어떤 컨테이너에서도 사용하지 않는 볼륨을 제거할까요?",
+    "deleteTitle": "볼륨 삭제",
+    "deleteMessage": "볼륨 \"{{name}}\"을(를) 삭제할까요?"
+  },
+  "networks": {
+    "empty": "이 배포판에서 네트워크를 찾을 수 없습니다.",
+    "internal": "내부",
+    "noContainers": "연결된 컨테이너 없음",
+    "builtin": "기본 제공 네트워크(제거할 수 없음)",
+    "deleteTitle": "네트워크 삭제",
+    "deleteMessage": "네트워크 \"{{name}}\"을(를) 삭제할까요?"
+  },
+  "logs": {
+    "title": "로그 — {{name}}",
+    "tail": "줄 수",
+    "empty": "로그 출력이 없습니다."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "먼저 {{distro}}을(를) 시작한 후 해당 Docker 컨테이너를 여세요.",
+    "unavailableTitle": "{{distro}}에서 Docker를 사용할 수 없습니다"
+  },
+  "prune": {
+    "imagesDone": "댕글링 이미지를 정리했습니다",
+    "volumesDone": "미사용 볼륨을 정리했습니다",
+    "nothing": "제거할 항목이 없습니다."
+  },
+  "empty": {
+    "noDistroTitle": "실행 중인 WSL 배포판이 없습니다",
+    "noDistroHint": "메인 페이지에서 Docker가 설치된 배포판을 시작한 후 여기로 돌아오세요."
+  }
+}

@@ -450,6 +450,13 @@ fn main() {
         .on_window_event(|window, event| {
             // Handle close based on user preference
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Only the main window follows the tray / close preference.
+                // Auxiliary windows (Docker) close normally.
+                if window.label() != "main" {
+                    docker::stop_all_stats_streams();
+                    docker::clear_docker_window_target();
+                    return;
+                }
                 let app_settings = settings::get_settings();
                 match app_settings.close_action {
                     settings::CloseAction::Minimize => {
@@ -602,23 +609,24 @@ fn main() {
             get_distro_gpu_status,
             check_nvidia_container_toolkit,
             // Docker commands
-            docker::docker_engine_status,
-            docker::docker_list_containers,
             docker::docker_container_action,
             docker::docker_container_logs,
-            docker::docker_list_images,
+            docker::docker_snapshot,
+            docker::docker_stats_start,
+            docker::docker_stats_stop,
             docker::docker_remove_image,
             docker::docker_prune_images,
-            docker::docker_list_volumes,
             docker::docker_remove_volume,
             docker::docker_prune_volumes,
-            docker::docker_list_networks,
             docker::docker_remove_network,
+            docker::open_docker_window,
+            docker::docker_window_target,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                docker::stop_all_stats_streams();
                 keepalive::release_all();
             }
         });

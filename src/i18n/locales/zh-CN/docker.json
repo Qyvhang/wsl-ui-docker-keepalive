@@ -1,0 +1,135 @@
+{
+  "title": "Docker 容器",
+  "subtitle": "管理运行在 WSL 发行版里的 Docker 引擎",
+  "distro": "发行版",
+  "noRunningDistro": "没有运行中的发行版",
+  "refresh": "刷新",
+  "loading": "加载中…",
+  "dismiss": "关闭",
+  "close": "关闭",
+  "engine": {
+    "noDistro": "未选择发行版",
+    "checking": "正在检测 Docker…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Docker 引擎不可用。"
+  },
+  "health": {
+    "healthy": "健康",
+    "unhealthy": "异常",
+    "starting": "启动中"
+  },
+  "errorKind": {
+    "notInstalled": "未安装 Docker",
+    "daemonUnavailable": "Docker 守护进程未运行",
+    "permissionDenied": "权限不足",
+    "timeout": "Docker 命令超时",
+    "invalidArgument": "参数无效",
+    "commandFailed": "Docker 命令失败",
+    "parse": "Docker 输出格式异常",
+    "wsl": "WSL 错误",
+    "distroNotRunning": "发行版未运行"
+  },
+  "hint": {
+    "notInstalled": "请先在该发行版内安装 Docker Engine，然后刷新。",
+    "daemonUnavailable": "请在发行版内启动 Docker 服务，例如：sudo systemctl start docker",
+    "permissionDenied": "把当前用户加入 docker 组（sudo usermod -aG docker $USER），然后重启发行版。",
+    "timeout": "发行版没有及时响应，请确认守护进程正常后重试。",
+    "invalidArgument": "请求值在到达 Docker 之前被拒绝。",
+    "commandFailed": "Docker 返回了错误，请查看上面的信息。",
+    "parse": "Docker 返回了无法识别的输出。",
+    "wsl": "无法在发行版内执行命令。",
+    "distroNotRunning": "请先启动 {{distro}}，然后刷新。"
+  },
+  "setup": {
+    "commands": "在发行版内执行以下命令",
+    "copy": "复制命令",
+    "copied": "已复制",
+    "openTerminal": "在 {{distro}} 中打开终端",
+    "docs": "Docker 安装文档",
+    "terminalFailed": "无法为该发行版打开终端。"
+  },
+  "tab": {
+    "containers": "容器",
+    "images": "镜像",
+    "volumes": "数据卷",
+    "networks": "网络"
+  },
+  "state": {
+    "running": "运行中",
+    "paused": "已暂停",
+    "exited": "已退出",
+    "created": "已创建",
+    "restarting": "重启中",
+    "dead": "已失效"
+  },
+  "action": {
+    "start": "启动",
+    "stop": "停止",
+    "restart": "重启",
+    "logs": "日志",
+    "delete": "删除",
+    "unpause": "继续运行"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "内存"
+  },
+  "column": {
+    "name": "名称",
+    "id": "ID",
+    "size": "大小",
+    "created": "创建时间",
+    "actions": "操作"
+  },
+  "containers": {
+    "empty": "该发行版中没有容器。",
+    "noPorts": "未发布端口",
+    "deleteTitle": "删除容器",
+    "deleteMessage": "确定删除容器“{{name}}”吗？运行中的容器会被停止并移除。"
+  },
+  "images": {
+    "empty": "该发行版中没有镜像。",
+    "dangling": "悬空",
+    "prune": "清理悬空镜像",
+    "pruneTitle": "清理悬空镜像",
+    "pruneMessage": "删除所有悬空（无标签）镜像？",
+    "deleteTitle": "删除镜像",
+    "deleteMessage": "确定删除镜像“{{name}}”吗？",
+    "deleteAllTags": "删除该镜像时会一并移除它的全部标签。"
+  },
+  "volumes": {
+    "empty": "该发行版中没有数据卷。",
+    "prune": "清理未使用卷",
+    "pruneTitle": "清理未使用数据卷",
+    "pruneMessage": "删除没有被任何容器使用的数据卷？",
+    "deleteTitle": "删除数据卷",
+    "deleteMessage": "确定删除数据卷“{{name}}”吗？"
+  },
+  "networks": {
+    "empty": "该发行版中没有网络。",
+    "internal": "内部网络",
+    "noContainers": "没有连接的容器",
+    "builtin": "内置网络（不可删除）",
+    "deleteTitle": "删除网络",
+    "deleteMessage": "确定删除网络“{{name}}”吗？"
+  },
+  "logs": {
+    "title": "日志 — {{name}}",
+    "tail": "行数",
+    "empty": "没有日志输出。"
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "请先启动 {{distro}}，再打开它的 Docker 容器。",
+    "unavailableTitle": "{{distro}} 中无法使用 Docker"
+  },
+  "prune": {
+    "imagesDone": "已清理悬空镜像",
+    "volumesDone": "已清理未使用数据卷",
+    "nothing": "没有可清理的内容。"
+  },
+  "empty": {
+    "noDistroTitle": "没有正在运行的 WSL 发行版",
+    "noDistroHint": "请先在主页启动一个已安装 Docker 的发行版，然后回到这里。"
+  }
+}

@@ -56,19 +56,24 @@ export const usePreflightStore = create<PreflightStore>((set, get) => ({
     info("[preflightStore] Running WSL preflight check");
     set({ isChecking: true });
 
-    // Minimum delay to provide visual feedback when check is fast
-    const MIN_CHECK_DELAY = 500;
-    const minDelay = new Promise((resolve) => setTimeout(resolve, MIN_CHECK_DELAY));
+    // The distribution list is the data the dashboard shows first, and it only
+    // depends on WSL itself — start it in parallel with the status probe
+    // instead of after it, so the cards do not wait for `wsl --status`.
+    // Errors and polling stay gated on `isReady`.
+    const listPromise = useDistroStore.getState().fetchDistros();
 
     try {
-      const [status] = await Promise.all([wslService.checkWslPreflight(), minDelay]);
+      const status = await wslService.checkWslPreflight();
       const ready = isWslReady(status);
 
       info(`[preflightStore] Preflight result: ${status.status} (ready: ${ready})`);
 
+      // Publish the result immediately (banner + polling gate) but keep
+      // `isChecking` true until the in-flight list has settled: otherwise a
+      // retry started from the banner while this call waits would have its
+      // fresh cards wiped by the cleanup below.
       set({
         status,
-        isChecking: false,
         hasChecked: true,
         isReady: ready,
         title: getPreflightTitle(status),
@@ -76,14 +81,17 @@ export const usePreflightStore = create<PreflightStore>((set, get) => ({
         helpUrl: getPreflightHelpUrl(status),
       });
 
-      // Auto-fetch distros if WSL is now ready, otherwise clear stale data
       if (ready) {
-        info("[preflightStore] WSL is ready, triggering distro fetch");
-        useDistroStore.getState().fetchDistros();
+        info("[preflightStore] WSL is ready, waiting for the distro list");
+        await listPromise.catch(() => undefined);
       } else {
+        // Let the in-flight list settle first so it cannot repopulate the
+        // cards after they are cleared.
         info("[preflightStore] WSL is not ready, clearing stale distributions");
+        await listPromise.catch(() => undefined);
         useDistroStore.getState().clearDistributions();
       }
+      set({ isChecking: false });
     } catch (error) {
       // If the check itself fails, treat as unknown error
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -96,7 +104,6 @@ export const usePreflightStore = create<PreflightStore>((set, get) => ({
 
       set({
         status,
-        isChecking: false,
         hasChecked: true,
         isReady: false,
         title: getPreflightTitle(status),
@@ -105,7 +112,9 @@ export const usePreflightStore = create<PreflightStore>((set, get) => ({
       });
 
       // Clear stale distributions since preflight failed
+      await listPromise.catch(() => undefined);
       useDistroStore.getState().clearDistributions();
+      set({ isChecking: false });
     }
   },
 

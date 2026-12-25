@@ -1,0 +1,135 @@
+{
+  "title": "Docker कंटेनर",
+  "subtitle": "अपने WSL डिस्ट्रिब्यूशन के अंदर चल रहे Docker इंजन प्रबंधित करें",
+  "distro": "डिस्ट्रो",
+  "noRunningDistro": "कोई चल रहा डिस्ट्रो नहीं",
+  "refresh": "रीफ़्रेश",
+  "loading": "लोड हो रहा है…",
+  "dismiss": "खारिज करें",
+  "close": "बंद करें",
+  "engine": {
+    "noDistro": "कोई डिस्ट्रो चयनित नहीं",
+    "checking": "Docker की जाँच हो रही है…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Docker इंजन उपलब्ध नहीं है।"
+  },
+  "health": {
+    "healthy": "स्वस्थ",
+    "unhealthy": "अस्वस्थ",
+    "starting": "शुरू हो रहा है"
+  },
+  "errorKind": {
+    "notInstalled": "Docker इंस्टॉल नहीं है",
+    "daemonUnavailable": "Docker डेमॉन चल नहीं रहा है",
+    "permissionDenied": "अनुमति अस्वीकृत",
+    "timeout": "Docker कमांड का समय समाप्त हो गया",
+    "invalidArgument": "अमान्य आर्ग्युमेंट",
+    "commandFailed": "Docker कमांड विफल रहा",
+    "parse": "अप्रत्याशित Docker आउटपुट",
+    "wsl": "WSL त्रुटि",
+    "distroNotRunning": "डिस्ट्रीब्यूशन चल नहीं रहा है"
+  },
+  "hint": {
+    "notInstalled": "डिस्ट्रिब्यूशन के अंदर Docker Engine इंस्टॉल करें, फिर रीफ़्रेश करें।",
+    "daemonUnavailable": "डिस्ट्रिब्यूशन के अंदर Docker सेवा शुरू करें, जैसे sudo systemctl start docker",
+    "permissionDenied": "अपने उपयोगकर्ता को docker समूह में जोड़ें (sudo usermod -aG docker $USER) और डिस्ट्रिब्यूशन को रीस्टार्ट करें।",
+    "timeout": "डिस्ट्रिब्यूशन ने समय पर उत्तर नहीं दिया। जाँचें कि डेमॉन स्वस्थ है और फिर प्रयास करें।",
+    "invalidArgument": "अनुरोध मान को Docker तक पहुँचने से पहले अस्वीकार कर दिया गया।",
+    "commandFailed": "Docker ने एक त्रुटि रिपोर्ट की; ऊपर दिया गया संदेश देखें।",
+    "parse": "Docker ने अप्रत्याशित प्रारूप में आउटपुट लौटाया।",
+    "wsl": "डिस्ट्रिब्यूशन के अंदर कमांड नहीं चलाया जा सका।",
+    "distroNotRunning": "{{distro}} शुरू करें, फिर रीफ़्रेश करें।"
+  },
+  "setup": {
+    "commands": "इन कमांडों को डिस्ट्रीब्यूशन में चलाएँ",
+    "copy": "कमांड कॉपी करें",
+    "copied": "कॉपी हो गया",
+    "openTerminal": "{{distro}} में टर्मिनल खोलें",
+    "docs": "Docker इंस्टॉलेशन दस्तावेज़",
+    "terminalFailed": "इस डिस्ट्रीब्यूशन के लिए टर्मिनल नहीं खुल सका।"
+  },
+  "tab": {
+    "containers": "कंटेनर",
+    "images": "इमेज",
+    "volumes": "वॉल्यूम",
+    "networks": "नेटवर्क"
+  },
+  "state": {
+    "running": "चल रहा है",
+    "paused": "रोका गया",
+    "exited": "बाहर निकला",
+    "created": "बनाया गया",
+    "restarting": "पुनः आरंभ हो रहा है",
+    "dead": "मृत"
+  },
+  "action": {
+    "start": "शुरू करें",
+    "stop": "रोकें",
+    "restart": "रीस्टार्ट करें",
+    "logs": "लॉग",
+    "delete": "हटाएँ",
+    "unpause": "जारी रखें"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "मेमोरी"
+  },
+  "column": {
+    "name": "नाम",
+    "id": "ID",
+    "size": "आकार",
+    "created": "बनाया गया",
+    "actions": "क्रियाएँ"
+  },
+  "containers": {
+    "empty": "इस डिस्ट्रिब्यूशन में कोई कंटेनर नहीं मिला।",
+    "noPorts": "कोई प्रकाशित पोर्ट नहीं",
+    "deleteTitle": "कंटेनर हटाएँ",
+    "deleteMessage": "कंटेनर \"{{name}}\" हटाएँ? चल रहे कंटेनर रोककर हटा दिए जाएँगे।"
+  },
+  "images": {
+    "empty": "इस डिस्ट्रिब्यूशन में कोई इमेज नहीं मिली।",
+    "dangling": "डैंगलिंग",
+    "prune": "डैंगलिंग साफ़ करें",
+    "pruneTitle": "डैंगलिंग इमेज साफ़ करें",
+    "pruneMessage": "सभी डैंगलिंग (बिना टैग वाली) इमेज हटाएँ?",
+    "deleteTitle": "इमेज हटाएँ",
+    "deleteMessage": "इमेज \"{{name}}\" हटाएँ?",
+    "deleteAllTags": "जब आप इस इमेज को डिलीट करेंगे, तो इसके सभी टैग हटा दिए जाएँगे।"
+  },
+  "volumes": {
+    "empty": "इस डिस्ट्रिब्यूशन में कोई वॉल्यूम नहीं मिला।",
+    "prune": "अप्रयुक्त साफ़ करें",
+    "pruneTitle": "अप्रयुक्त वॉल्यूम साफ़ करें",
+    "pruneMessage": "वे वॉल्यूम हटाएँ जो किसी भी कंटेनर द्वारा उपयोग नहीं किए जा रहे?",
+    "deleteTitle": "वॉल्यूम हटाएँ",
+    "deleteMessage": "वॉल्यूम \"{{name}}\" हटाएँ?"
+  },
+  "networks": {
+    "empty": "इस डिस्ट्रिब्यूशन में कोई नेटवर्क नहीं मिला।",
+    "internal": "आंतरिक",
+    "noContainers": "कोई कंटेनर संलग्न नहीं",
+    "builtin": "अंतर्निहित नेटवर्क (हटाया नहीं जा सकता)",
+    "deleteTitle": "नेटवर्क हटाएँ",
+    "deleteMessage": "नेटवर्क \"{{name}}\" हटाएँ?"
+  },
+  "logs": {
+    "title": "लॉग — {{name}}",
+    "tail": "पंक्तियाँ",
+    "empty": "कोई लॉग आउटपुट नहीं।"
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "पहले {{distro}} शुरू करें, फिर उसके Docker कंटेनर खोलें।",
+    "unavailableTitle": "{{distro}} में Docker उपलब्ध नहीं है"
+  },
+  "prune": {
+    "imagesDone": "डैंगलिंग इमेज साफ़ की गईं",
+    "volumesDone": "अप्रयुक्त वॉल्यूम साफ़ किए गए",
+    "nothing": "हटाने के लिए कुछ नहीं।"
+  },
+  "empty": {
+    "noDistroTitle": "कोई चल रहा WSL डिस्ट्रिब्यूशन नहीं",
+    "noDistroHint": "मुख्य पृष्ठ पर Docker इंस्टॉल वाला डिस्ट्रिब्यूशन शुरू करें, फिर यहाँ वापस आएँ।"
+  }
+}

@@ -1639,6 +1639,49 @@ The `rust-tests` CI job now builds the ARM64 app after the Rust tests on `window
 
 ---
 
+## Issue #35: Docker page says Docker is not installed (or the daemon is down / access denied)
+
+### Symptoms
+- Clicking **Docker** on a distribution card opens the Docker window, which shows **Docker is not installed in '<distro>'**, or **Docker daemon is not running**, or **permission denied for the Docker socket**.
+- The four tabs stay empty and the header badge repeats the same reason.
+- Pressing Refresh changes nothing until something is fixed inside the distribution.
+
+### Root Cause
+The Docker page manages the Docker Engine *inside* a WSL distribution. It reaches that distribution's own `/var/run/docker.sock` through `wsl.exe`, and it never runs `sudo` and never asks for a password — Docker's local access control is the socket's file permissions (`root:docker`, mode `0660`). Three ordinary states therefore read as errors:
+
+- the distribution has no Docker CLI or daemon (Docker Desktop on Windows only counts for a distribution whose **WSL integration** is enabled for it);
+- Docker is installed but `dockerd` is not running, which is the default in a fresh WSL distribution because services are not started at boot;
+- the daemon runs, but the current WSL user is not a member of the `docker` group.
+
+### Diagnosis
+Run these inside the distribution (the Docker page has an **Open terminal in <distro>** button):
+
+```bash
+command -v docker                        # empty output: not installed
+docker info                              # error: daemon down or socket denied
+id -nG | tr ' ' '\n' | grep -x docker    # nothing: user lacks the group
+```
+
+### Solution
+The unavailable panel now names the reason and shows the matching commands for that case — install, start the daemon, or join the `docker` group — with a copy button, a terminal in that distribution, and a link to the Docker installation docs. The same commands are listed under **Help → Docker**. The app deliberately does not run them for you: installing packages and changing group membership need sudo, which stays with the user.
+
+After applying them, leave and re-enter the distribution (`wsl --terminate <distro>` from Windows, then start it again) so a new group membership takes effect, then press **Refresh** in the Docker window.
+
+A distribution whose engine is unreachable is polled every two minutes instead of every thirty seconds while its Docker window is open, and clicking **Docker** opens the window immediately instead of probing first.
+
+### Files Changed
+- `src/components/dockerSetup.ts`: the per-error command blocks, shared with the help dialog.
+- `src/components/DockerPage.tsx`: commands, copy button, terminal button and docs link in the unavailable panel; slower polling while no engine answers.
+- `src/components/DistroCard.tsx`: the Docker button opens the page directly, which explains the failure in full instead of showing a toast that leaves no way forward.
+- `src/components/HelpDialog.tsx`: uses the shared command block.
+- `src-tauri/src/docker.rs`, `src-tauri/src/main.rs`, `src/services/dockerService.ts`: the standalone engine probe is gone; the snapshot already reports the engine state.
+
+### Related
+- In-app: **Help → Docker** ("Requirements", "No password needed", "One-time preparation").
+- Docker Engine install docs: https://docs.docker.com/engine/install/
+
+---
+
 ## Template for New Issues
 
 ```markdown

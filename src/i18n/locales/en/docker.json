@@ -1,0 +1,135 @@
+{
+  "title": "Docker containers",
+  "subtitle": "Manage Docker engines running inside your WSL distributions",
+  "distro": "Distro",
+  "noRunningDistro": "No running distro",
+  "refresh": "Refresh",
+  "loading": "Loading…",
+  "dismiss": "Dismiss",
+  "close": "Close",
+  "engine": {
+    "noDistro": "No distro selected",
+    "checking": "Checking Docker…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Docker engine is unavailable."
+  },
+  "health": {
+    "healthy": "Healthy",
+    "unhealthy": "Unhealthy",
+    "starting": "Starting"
+  },
+  "errorKind": {
+    "notInstalled": "Docker is not installed",
+    "daemonUnavailable": "Docker daemon is not running",
+    "permissionDenied": "Permission denied",
+    "timeout": "Docker command timed out",
+    "invalidArgument": "Invalid argument",
+    "commandFailed": "Docker command failed",
+    "parse": "Unexpected Docker output",
+    "wsl": "WSL error",
+    "distroNotRunning": "Distribution is not running"
+  },
+  "hint": {
+    "notInstalled": "Install Docker Engine inside the distribution, then refresh.",
+    "daemonUnavailable": "Start the Docker service inside the distribution, e.g. sudo systemctl start docker",
+    "permissionDenied": "Add your user to the docker group (sudo usermod -aG docker $USER) and restart the distribution.",
+    "timeout": "The distribution did not answer in time. Check that the daemon is healthy and try again.",
+    "invalidArgument": "The request value was rejected before it reached Docker.",
+    "commandFailed": "Docker reported an error; see the message above.",
+    "parse": "Docker returned output in an unexpected format.",
+    "wsl": "Could not run a command inside the distribution.",
+    "distroNotRunning": "Start {{distro}}, then refresh."
+  },
+  "setup": {
+    "commands": "Run these commands inside the distribution",
+    "copy": "Copy commands",
+    "copied": "Copied",
+    "openTerminal": "Open terminal in {{distro}}",
+    "docs": "Docker installation docs",
+    "terminalFailed": "Could not open a terminal for this distribution."
+  },
+  "tab": {
+    "containers": "Containers",
+    "images": "Images",
+    "volumes": "Volumes",
+    "networks": "Networks"
+  },
+  "state": {
+    "running": "Running",
+    "paused": "Paused",
+    "exited": "Exited",
+    "created": "Created",
+    "restarting": "Restarting",
+    "dead": "Dead"
+  },
+  "action": {
+    "start": "Start",
+    "stop": "Stop",
+    "restart": "Restart",
+    "logs": "Logs",
+    "delete": "Delete",
+    "unpause": "Resume"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Memory"
+  },
+  "column": {
+    "name": "Name",
+    "id": "ID",
+    "size": "Size",
+    "created": "Created",
+    "actions": "Actions"
+  },
+  "containers": {
+    "empty": "No containers found in this distribution.",
+    "noPorts": "No published ports",
+    "deleteTitle": "Delete container",
+    "deleteMessage": "Delete container \"{{name}}\"? Running containers are stopped and removed."
+  },
+  "images": {
+    "empty": "No images found in this distribution.",
+    "dangling": "Dangling",
+    "prune": "Prune dangling",
+    "pruneTitle": "Prune dangling images",
+    "pruneMessage": "Remove all dangling (untagged) images?",
+    "deleteTitle": "Delete image",
+    "deleteMessage": "Delete image \"{{name}}\"?",
+    "deleteAllTags": "All tags of this image will be removed when you delete it."
+  },
+  "volumes": {
+    "empty": "No volumes found in this distribution.",
+    "prune": "Prune unused",
+    "pruneTitle": "Prune unused volumes",
+    "pruneMessage": "Remove volumes that are not used by any container?",
+    "deleteTitle": "Delete volume",
+    "deleteMessage": "Delete volume \"{{name}}\"?"
+  },
+  "networks": {
+    "empty": "No networks found in this distribution.",
+    "internal": "Internal",
+    "noContainers": "No containers attached",
+    "builtin": "Built-in network (cannot be removed)",
+    "deleteTitle": "Delete network",
+    "deleteMessage": "Delete network \"{{name}}\"?"
+  },
+  "logs": {
+    "title": "Logs — {{name}}",
+    "tail": "Lines",
+    "empty": "No log output."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Start {{distro}} first, then open its Docker containers.",
+    "unavailableTitle": "Docker is not available in {{distro}}"
+  },
+  "prune": {
+    "imagesDone": "Dangling images pruned",
+    "volumesDone": "Unused volumes pruned",
+    "nothing": "Nothing to remove."
+  },
+  "empty": {
+    "noDistroTitle": "No running WSL distribution",
+    "noDistroHint": "Start a distribution with Docker installed on the main page, then come back here."
+  }
+}

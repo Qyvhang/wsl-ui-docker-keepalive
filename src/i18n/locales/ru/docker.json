@@ -1,0 +1,135 @@
+{
+  "title": "Контейнеры Docker",
+  "subtitle": "Управляйте движками Docker, работающими внутри ваших дистрибутивов WSL",
+  "distro": "Дистрибутив",
+  "noRunningDistro": "Нет запущенных дистрибутивов",
+  "refresh": "Обновить",
+  "loading": "Загрузка…",
+  "dismiss": "Скрыть",
+  "close": "Закрыть",
+  "engine": {
+    "noDistro": "Дистрибутив не выбран",
+    "checking": "Проверка Docker…",
+    "connected": "Docker {{version}}",
+    "unavailable": "Движок Docker недоступен."
+  },
+  "health": {
+    "healthy": "В норме",
+    "unhealthy": "Не в норме",
+    "starting": "Запускается"
+  },
+  "errorKind": {
+    "notInstalled": "Docker не установлен",
+    "daemonUnavailable": "Демон Docker не запущен",
+    "permissionDenied": "Доступ запрещён",
+    "timeout": "Команда Docker превысила время ожидания",
+    "invalidArgument": "Недопустимый аргумент",
+    "commandFailed": "Команда Docker завершилась с ошибкой",
+    "parse": "Неожиданный вывод Docker",
+    "wsl": "Ошибка WSL",
+    "distroNotRunning": "Дистрибутив не запущен"
+  },
+  "hint": {
+    "notInstalled": "Установите Docker Engine в дистрибутиве, затем обновите.",
+    "daemonUnavailable": "Запустите службу Docker в дистрибутиве, например: sudo systemctl start docker",
+    "permissionDenied": "Добавьте пользователя в группу docker (sudo usermod -aG docker $USER) и перезапустите дистрибутив.",
+    "timeout": "Дистрибутив не ответил вовремя. Проверьте, что демон работает исправно, и повторите попытку.",
+    "invalidArgument": "Значение запроса было отклонено до того, как достигло Docker.",
+    "commandFailed": "Docker сообщил об ошибке; см. сообщение выше.",
+    "parse": "Docker вернул данные в неожиданном формате.",
+    "wsl": "Не удалось выполнить команду внутри дистрибутива.",
+    "distroNotRunning": "Запустите {{distro}}, затем обновите."
+  },
+  "setup": {
+    "commands": "Выполните эти команды внутри дистрибутива",
+    "copy": "Копировать команды",
+    "copied": "Скопировано",
+    "openTerminal": "Открыть терминал в {{distro}}",
+    "docs": "Документация по установке Docker",
+    "terminalFailed": "Не удалось открыть терминал для этого дистрибутива."
+  },
+  "tab": {
+    "containers": "Контейнеры",
+    "images": "Образы",
+    "volumes": "Тома",
+    "networks": "Сети"
+  },
+  "state": {
+    "running": "Запущен",
+    "paused": "Приостановлен",
+    "exited": "Завершён",
+    "created": "Создан",
+    "restarting": "Перезапускается",
+    "dead": "Мёртв"
+  },
+  "action": {
+    "start": "Запустить",
+    "stop": "Остановить",
+    "restart": "Перезапустить",
+    "logs": "Логи",
+    "delete": "Удалить",
+    "unpause": "Возобновить"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "Память"
+  },
+  "column": {
+    "name": "Имя",
+    "id": "ID",
+    "size": "Размер",
+    "created": "Создан",
+    "actions": "Действия"
+  },
+  "containers": {
+    "empty": "В этом дистрибутиве контейнеры не найдены.",
+    "noPorts": "Нет опубликованных портов",
+    "deleteTitle": "Удалить контейнер",
+    "deleteMessage": "Удалить контейнер \"{{name}}\"? Запущенные контейнеры будут остановлены и удалены."
+  },
+  "images": {
+    "empty": "В этом дистрибутиве образы не найдены.",
+    "dangling": "Висячий",
+    "prune": "Очистить висячие",
+    "pruneTitle": "Очистить висячие образы",
+    "pruneMessage": "Удалить все висячие (без тега) образы?",
+    "deleteTitle": "Удалить образ",
+    "deleteMessage": "Удалить образ \"{{name}}\"?",
+    "deleteAllTags": "Все теги этого образа будут удалены при его удалении."
+  },
+  "volumes": {
+    "empty": "В этом дистрибутиве тома не найдены.",
+    "prune": "Очистить неиспользуемые",
+    "pruneTitle": "Очистить неиспользуемые тома",
+    "pruneMessage": "Удалить тома, не используемые ни одним контейнером?",
+    "deleteTitle": "Удалить том",
+    "deleteMessage": "Удалить том \"{{name}}\"?"
+  },
+  "networks": {
+    "empty": "В этом дистрибутиве сети не найдены.",
+    "internal": "Внутренняя",
+    "noContainers": "Нет подключённых контейнеров",
+    "builtin": "Встроенная сеть (нельзя удалить)",
+    "deleteTitle": "Удалить сеть",
+    "deleteMessage": "Удалить сеть \"{{name}}\"?"
+  },
+  "logs": {
+    "title": "Логи — {{name}}",
+    "tail": "Строк",
+    "empty": "Нет вывода логов."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "Сначала запустите {{distro}}, затем откройте её контейнеры Docker.",
+    "unavailableTitle": "Docker недоступен в {{distro}}"
+  },
+  "prune": {
+    "imagesDone": "Висячие образы очищены",
+    "volumesDone": "Неиспользуемые тома очищены",
+    "nothing": "Нечего удалять."
+  },
+  "empty": {
+    "noDistroTitle": "Нет запущенного дистрибутива WSL",
+    "noDistroHint": "Запустите дистрибутив с установленным Docker на главной странице, затем вернитесь сюда."
+  }
+}

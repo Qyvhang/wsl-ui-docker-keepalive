@@ -1,0 +1,135 @@
+{
+  "title": "حاويات Docker",
+  "subtitle": "إدارة محركات Docker التي تعمل داخل توزيعات WSL لديك",
+  "distro": "التوزيعة",
+  "noRunningDistro": "لا توجد توزيعة قيد التشغيل",
+  "refresh": "تحديث",
+  "loading": "جارٍ التحميل…",
+  "dismiss": "تجاهل",
+  "close": "إغلاق",
+  "engine": {
+    "noDistro": "لم يتم تحديد توزيعة",
+    "checking": "جارٍ التحقق من Docker…",
+    "connected": "Docker {{version}}",
+    "unavailable": "محرك Docker غير متاح."
+  },
+  "health": {
+    "healthy": "سليم",
+    "unhealthy": "غير سليم",
+    "starting": "جارٍ البدء"
+  },
+  "errorKind": {
+    "notInstalled": "Docker غير مثبّت",
+    "daemonUnavailable": "الخدمة الخفية لـ Docker غير قيد التشغيل",
+    "permissionDenied": "تم رفض الإذن",
+    "timeout": "انتهت مهلة أمر Docker",
+    "invalidArgument": "وسيطة غير صالحة",
+    "commandFailed": "فشل أمر Docker",
+    "parse": "ناتج Docker غير متوقع",
+    "wsl": "خطأ WSL",
+    "distroNotRunning": "التوزيعة غير قيد التشغيل"
+  },
+  "hint": {
+    "notInstalled": "ثبّت Docker Engine داخل التوزيعة، ثم قم بالتحديث.",
+    "daemonUnavailable": "ابدأ خدمة Docker داخل التوزيعة، على سبيل المثال sudo systemctl start docker",
+    "permissionDenied": "أضف المستخدم الخاص بك إلى مجموعة docker (sudo usermod -aG docker $USER) وأعد تشغيل التوزيعة.",
+    "timeout": "لم تستجب التوزيعة في الوقت المحدد. تحقق من أن الخدمة الخفية سليمة وحاول مرة أخرى.",
+    "invalidArgument": "تم رفض قيمة الطلب قبل وصولها إلى Docker.",
+    "commandFailed": "أبلغ Docker عن خطأ؛ راجع الرسالة أعلاه.",
+    "parse": "أعاد Docker ناتجًا بتنسيق غير متوقع.",
+    "wsl": "تعذّر تشغيل أمر داخل التوزيعة.",
+    "distroNotRunning": "شغّل {{distro}}، ثم حدّث."
+  },
+  "setup": {
+    "commands": "نفّذ هذه الأوامر داخل التوزيع",
+    "copy": "نسخ الأوامر",
+    "copied": "تم النسخ",
+    "openTerminal": "فتح الطرفية في {{distro}}",
+    "docs": "وثائق تثبيت Docker",
+    "terminalFailed": "تعذّر فتح الطرفية لهذا التوزيع."
+  },
+  "tab": {
+    "containers": "الحاويات",
+    "images": "الصور",
+    "volumes": "وحدات التخزين",
+    "networks": "الشبكات"
+  },
+  "state": {
+    "running": "قيد التشغيل",
+    "paused": "متوقف مؤقتًا",
+    "exited": "منتهٍ",
+    "created": "تم الإنشاء",
+    "restarting": "قيد إعادة التشغيل",
+    "dead": "ميت"
+  },
+  "action": {
+    "start": "تشغيل",
+    "stop": "إيقاف",
+    "restart": "إعادة التشغيل",
+    "logs": "السجلات",
+    "delete": "حذف",
+    "unpause": "استئناف"
+  },
+  "stats": {
+    "cpu": "CPU",
+    "memory": "الذاكرة"
+  },
+  "column": {
+    "name": "الاسم",
+    "id": "ID",
+    "size": "الحجم",
+    "created": "تاريخ الإنشاء",
+    "actions": "الإجراءات"
+  },
+  "containers": {
+    "empty": "لم يتم العثور على حاويات في هذه التوزيعة.",
+    "noPorts": "لا توجد منافذ منشورة",
+    "deleteTitle": "حذف الحاوية",
+    "deleteMessage": "هل تريد حذف الحاوية \"{{name}}\"؟ سيتم إيقاف الحاويات قيد التشغيل وإزالتها."
+  },
+  "images": {
+    "empty": "لم يتم العثور على صور في هذه التوزيعة.",
+    "dangling": "معلّقة",
+    "prune": "إزالة المعلّقة",
+    "pruneTitle": "إزالة الصور المعلّقة",
+    "pruneMessage": "هل تريد إزالة جميع الصور المعلّقة (غير الموسومة)؟",
+    "deleteTitle": "حذف الصورة",
+    "deleteMessage": "هل تريد حذف الصورة \"{{name}}\"؟",
+    "deleteAllTags": "ستُزال جميع وسوم هذه الصورة عند حذفها."
+  },
+  "volumes": {
+    "empty": "لم يتم العثور على وحدات تخزين في هذه التوزيعة.",
+    "prune": "إزالة غير المستخدمة",
+    "pruneTitle": "إزالة وحدات التخزين غير المستخدمة",
+    "pruneMessage": "هل تريد إزالة وحدات التخزين التي لا تستخدمها أي حاوية؟",
+    "deleteTitle": "حذف وحدة التخزين",
+    "deleteMessage": "هل تريد حذف وحدة التخزين \"{{name}}\"؟"
+  },
+  "networks": {
+    "empty": "لم يتم العثور على شبكات في هذه التوزيعة.",
+    "internal": "داخلية",
+    "noContainers": "لا توجد حاويات متصلة",
+    "builtin": "شبكة مدمجة (لا يمكن إزالتها)",
+    "deleteTitle": "حذف الشبكة",
+    "deleteMessage": "هل تريد حذف الشبكة \"{{name}}\"؟"
+  },
+  "logs": {
+    "title": "السجلات — {{name}}",
+    "tail": "الأسطر",
+    "empty": "لا يوجد إخراج للسجلات."
+  },
+  "card": {
+    "button": "Docker",
+    "notRunning": "ابدأ {{distro}} أولاً، ثم افتح حاويات Docker الخاصة بها.",
+    "unavailableTitle": "Docker غير متاح في {{distro}}"
+  },
+  "prune": {
+    "imagesDone": "تمت إزالة الصور المعلّقة",
+    "volumesDone": "تمت إزالة وحدات التخزين غير المستخدمة",
+    "nothing": "لا يوجد شيء لإزالته."
+  },
+  "empty": {
+    "noDistroTitle": "لا توجد توزيعة WSL قيد التشغيل",
+    "noDistroHint": "ابدأ توزيعة مثبّت عليها Docker من الصفحة الرئيسية، ثم عد إلى هنا."
+  }
+}
