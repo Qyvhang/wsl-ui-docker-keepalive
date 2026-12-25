@@ -1,11 +1,21 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { DockerEngine, DockerSnapshot } from "../types/docker";
+import type { ContainerCreateSpec, DockerEngine, DockerSnapshot } from "../types/docker";
 
 const { service } = vi.hoisted(() => ({
   service: {
     snapshot: vi.fn(),
     containerAction: vi.fn(),
     containerLogs: vi.fn(),
+    createContainer: vi.fn(),
+    previewContainer: vi.fn(),
+    updateContainer: vi.fn(),
+    renameContainer: vi.fn(),
+    createVolume: vi.fn(),
+    createNetwork: vi.fn(),
+    pruneSystem: vi.fn(),
+    composeAction: vi.fn(),
+    composeSave: vi.fn(),
+    composeDelete: vi.fn(),
     removeImage: vi.fn(),
     pruneImages: vi.fn(),
     removeVolume: vi.fn(),
@@ -40,6 +50,7 @@ function resetStore() {
     images: [],
     volumes: [],
     networks: [],
+    composeProjects: [],
     snapshotErrors: [],
     loading: false,
     error: null,
@@ -144,6 +155,53 @@ describe("dockerStore", () => {
     expect(state.engine?.available).toBe(false);
     expect(state.containers).toEqual([]);
     expect(service.snapshot).toHaveBeenCalledWith("Ubuntu");
+  });
+
+  it("keeps saved compose stacks that have no containers yet", async () => {
+    service.snapshot.mockResolvedValue({
+      engine: ubuntuEngine,
+      containers: [],
+      images: [],
+      volumes: [],
+      networks: [],
+      compose: { available: true, legacy: false, version: "2.29.1" },
+      composeProjects: ["blog"],
+      errors: [],
+    });
+
+    useDockerStore.setState({ distro: "Ubuntu" });
+    await useDockerStore.getState().refresh();
+
+    expect(useDockerStore.getState().composeProjects).toEqual(["blog"]);
+  });
+
+  it("keeps compose detection and saved files when the engine is down", async () => {
+    // Both come from the filesystem, printed before the daemon is asked anything,
+    // so the stack that would recover the engine stays listed and editable.
+    service.snapshot.mockResolvedValue({
+      engine: {
+        distro: "Ubuntu",
+        available: false,
+        serverVersion: null,
+        error: { kind: "daemonUnavailable", message: "not running" },
+      },
+      containers: [],
+      images: [],
+      volumes: [],
+      networks: [],
+      compose: { available: true, legacy: false, version: null },
+      composeProjects: ["blog"],
+      errors: [],
+    });
+    useDockerStore.setState({ distro: "Ubuntu", composeProjects: ["stale"] });
+
+    await useDockerStore.getState().refresh();
+
+    const state = useDockerStore.getState();
+    expect(state.engine?.available).toBe(false);
+    expect(state.containers).toEqual([]);
+    expect(state.compose.available).toBe(true);
+    expect(state.composeProjects).toEqual(["blog"]);
   });
 
   it("rejects an action bound to a distro that is no longer active", async () => {
@@ -424,5 +482,95 @@ describe("dockerStore", () => {
     // beforeEach installs a clean snapshot, so the next refresh is complete.
     await useDockerStore.getState().refresh({ silent: true });
     expect(useDockerStore.getState().snapshotErrors).toEqual([]);
+  });
+
+  const createSpec: ContainerCreateSpec = {
+    image: "nginx:1.27",
+    name: "web",
+    ports: [],
+    mounts: [],
+    env: [],
+    labels: [],
+    networks: [],
+    networkAliases: [],
+    command: [],
+    privileged: false,
+    publishAll: false,
+    pullAlways: false,
+  };
+
+  it("locks the page for a create and refreshes after it lands", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+    let resolveCreate!: (id: string) => void;
+    service.createContainer.mockImplementationOnce(
+      () => new Promise<string>((resolve) => (resolveCreate = resolve)),
+    );
+
+    const pending = useDockerStore.getState().createContainer("Ubuntu", createSpec);
+    expect(useDockerStore.getState().pendingAction).toBe("container:create");
+
+    resolveCreate("deadbeef");
+    expect(await pending).toBe(true);
+    expect(service.createContainer).toHaveBeenCalledWith("Ubuntu", expect.objectContaining({ name: "web" }));
+    // The new container must appear without another manual refresh.
+    expect(service.snapshot).toHaveBeenCalledWith("Ubuntu");
+    expect(useDockerStore.getState().pendingAction).toBeNull();
+  });
+
+  it("refuses a create aimed at a distro that is no longer selected", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+
+    const ok = await useDockerStore.getState().createContainer("Debian", createSpec);
+
+    expect(ok).toBe(false);
+    expect(service.createContainer).not.toHaveBeenCalled();
+  });
+
+  it("updates container limits and picks up the refreshed snapshot", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+    service.updateContainer.mockResolvedValueOnce(undefined);
+
+    const ok = await useDockerStore.getState().updateContainer("Ubuntu", "abc123", { cpus: "1.5" });
+
+    expect(ok).toBe(true);
+    expect(service.updateContainer).toHaveBeenCalledWith("Ubuntu", "abc123", { cpus: "1.5" });
+    expect(service.snapshot).toHaveBeenCalledWith("Ubuntu");
+    expect(useDockerStore.getState().pendingAction).toBeNull();
+  });
+
+  it("creates a network and a volume through the action lock", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+    service.createNetwork.mockResolvedValueOnce("net-id");
+    service.createVolume.mockResolvedValueOnce("vol");
+
+    expect(
+      await useDockerStore.getState().createNetwork("Ubuntu", {
+        name: "app-net",
+        driver: "bridge",
+        subnet: null,
+        gateway: null,
+        ipRange: null,
+        internal: false,
+        attachable: false,
+        ipv6: false,
+        labels: [],
+      }),
+    ).toBe(true);
+    expect(await useDockerStore.getState().createVolume("Ubuntu", "data", "local", [])).toBe(true);
+    expect(service.createNetwork).toHaveBeenCalledWith("Ubuntu", expect.objectContaining({ name: "app-net" }));
+    expect(service.createVolume).toHaveBeenCalledWith("Ubuntu", "data", "local", []);
+    expect(useDockerStore.getState().pendingAction).toBeNull();
+  });
+
+  it("runs compose actions and validates saves through the same lock", async () => {
+    useDockerStore.setState({ distro: "Ubuntu", engine: ubuntuEngine });
+    service.composeAction.mockResolvedValueOnce("started");
+    service.composeSave.mockResolvedValueOnce(undefined);
+
+    expect(await useDockerStore.getState().composeAction("Ubuntu", "site", "up", false)).toBe(true);
+    expect(service.composeAction).toHaveBeenCalledWith("Ubuntu", "site", "up", false, false);
+    expect(await useDockerStore.getState().composeSave("Ubuntu", "site", "services: {}", false)).toBe(true);
+    expect(service.composeSave).toHaveBeenCalledWith("Ubuntu", "site", "services: {}", false);
+    expect(useDockerStore.getState().pendingAction).toBeNull();
   });
 });

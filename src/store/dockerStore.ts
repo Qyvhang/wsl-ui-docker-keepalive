@@ -13,16 +13,22 @@ import { dockerService, normalizeDockerError } from "../services/dockerService";
 import i18n from "../i18n";
 import { useNotificationStore } from "./notificationStore";
 import type {
+  ComposeActionName,
+  ComposeTool,
   ContainerActionName,
+  ContainerCreateSpec,
+  ContainerUpdateSpec,
   DockerContainer,
   DockerEngine,
   DockerError,
   DockerImage,
   DockerNetwork,
   DockerVolume,
+  EnvSpec,
+  NetworkCreateSpec,
 } from "../types/docker";
 
-export type DockerTab = "containers" | "images" | "volumes" | "networks";
+export type DockerTab = "containers" | "images" | "volumes" | "networks" | "stacks" | "engine";
 
 export interface DockerStore {
   distro: string | null;
@@ -32,6 +38,12 @@ export interface DockerStore {
   images: DockerImage[];
   volumes: DockerVolume[];
   networks: DockerNetwork[];
+  compose: ComposeTool;
+  /**
+   * Compose projects that have a saved file, including ones never started.
+   * Container labels alone would make a fresh stack disappear before `up`.
+   */
+  composeProjects: string[];
   loading: boolean;
   error: DockerError | null;
   /** Where the current error came from; silent refreshes only clear refresh errors. */
@@ -60,6 +72,27 @@ export interface DockerStore {
   clearError: () => void;
 
   containerAction: (distro: string, id: string, action: ContainerActionName) => Promise<boolean>;
+  /** One-shot write, so it takes the page lock like the other actions. */
+  createContainer: (distro: string, spec: ContainerCreateSpec) => Promise<boolean>;
+  updateContainer: (distro: string, id: string, spec: ContainerUpdateSpec) => Promise<boolean>;
+  renameContainer: (distro: string, id: string, name: string) => Promise<boolean>;
+  createVolume: (
+    distro: string,
+    name: string,
+    driver?: string | null,
+    opts?: EnvSpec[],
+  ) => Promise<boolean>;
+  createNetwork: (distro: string, spec: NetworkCreateSpec) => Promise<boolean>;
+  pruneSystem: (distro: string, all: boolean, volumes: boolean) => Promise<boolean>;
+  composeAction: (
+    distro: string,
+    project: string,
+    action: ComposeActionName,
+    legacy: boolean,
+    removeVolumes?: boolean,
+  ) => Promise<boolean>;
+  composeSave: (distro: string, project: string, content: string, legacy: boolean) => Promise<boolean>;
+  composeDelete: (distro: string, project: string) => Promise<boolean>;
   removeImage: (distro: string, id: string, force?: boolean) => Promise<boolean>;
   pruneImages: (distro: string) => Promise<boolean>;
   removeVolume: (distro: string, name: string) => Promise<boolean>;
@@ -78,8 +111,13 @@ function emptyResources() {
     images: [] as DockerImage[],
     volumes: [] as DockerVolume[],
     networks: [] as DockerNetwork[],
+    // Compose files live on disk, but until a snapshot answers there is nothing
+    // to list.
+    composeProjects: [] as string[],
   };
 }
+
+const NO_COMPOSE: ComposeTool = { available: false, legacy: false, version: null };
 
 export const useDockerStore = create<DockerStore>((set, get) => {
   /** Clear `pendingAction` only when the running action is still `owner`. */
@@ -122,6 +160,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
     engine: null,
     tab: "containers",
     ...emptyResources(),
+    compose: NO_COMPOSE,
     loading: false,
     error: null,
     errorOrigin: null,
@@ -143,6 +182,7 @@ export const useDockerStore = create<DockerStore>((set, get) => {
         distro,
         engine: null,
         ...emptyResources(),
+        compose: NO_COMPOSE,
         error: null,
         errorOrigin: null,
         snapshotErrors: [],
@@ -180,6 +220,11 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           set((state) => ({
             engine: snapshot.engine,
             ...emptyResources(),
+            // Compose detection and the list of saved files come from the
+            // filesystem, printed before the engine is queried, so they stay
+            // correct — and the definitions stay editable — with a stopped daemon.
+            compose: snapshot.compose ?? NO_COMPOSE,
+            composeProjects: snapshot.composeProjects ?? [],
             snapshotErrors: [],
             loading: false,
             // A silent success clears only stale refresh errors, never an
@@ -198,6 +243,8 @@ export const useDockerStore = create<DockerStore>((set, get) => {
           images: snapshot.images,
           volumes: snapshot.volumes,
           networks: snapshot.networks,
+          compose: snapshot.compose ?? NO_COMPOSE,
+          composeProjects: snapshot.composeProjects ?? [],
           snapshotErrors,
           loading: false,
           ...(silent && state.errorOrigin === "refresh"
@@ -229,6 +276,58 @@ export const useDockerStore = create<DockerStore>((set, get) => {
     containerAction: (distro, id, action) =>
       perform(`container:${action}:${id}`, distro, (target) =>
         dockerService.containerAction(target, id, action),
+      ),
+
+    createContainer: (distro, spec) =>
+      perform("container:create", distro, (target) =>
+        dockerService.createContainer(target, spec).then(() => undefined),
+      ),
+
+    updateContainer: (distro, id, spec) =>
+      perform(`container:update:${id}`, distro, (target) =>
+        dockerService.updateContainer(target, id, spec),
+      ),
+
+    renameContainer: (distro, id, name) =>
+      perform(`container:rename:${id}`, distro, (target) =>
+        dockerService.renameContainer(target, id, name),
+      ),
+
+    createVolume: (distro, name, driver = null, opts = []) =>
+      perform("volume:create", distro, (target) =>
+        dockerService.createVolume(target, name, driver, opts).then(() => undefined),
+      ),
+
+    createNetwork: (distro, spec) =>
+      perform("network:create", distro, (target) =>
+        dockerService.createNetwork(target, spec).then(() => undefined),
+      ),
+
+    pruneSystem: (distro, all, volumes) =>
+      perform("system:prune", distro, async (target) => {
+        const output = await dockerService.pruneSystem(target, all, volumes);
+        useNotificationStore.getState().addNotification({
+          type: "success",
+          title: i18n.t("docker:prune.systemDone"),
+          message: output.trim() || i18n.t("docker:prune.nothing"),
+        });
+      }),
+
+    composeAction: (distro, project, action, legacy, removeVolumes = false) =>
+      perform(`compose:${action}:${project}`, distro, (target) =>
+        dockerService
+          .composeAction(target, project, action, legacy, removeVolumes)
+          .then(() => undefined),
+      ),
+
+    composeSave: (distro, project, content, legacy) =>
+      perform(`compose:save:${project}`, distro, (target) =>
+        dockerService.composeSave(target, project, content, legacy),
+      ),
+
+    composeDelete: (distro, project) =>
+      perform(`compose:delete:${project}`, distro, (target) =>
+        dockerService.composeDelete(target, project),
       ),
 
     removeImage: (distro, id, force = false) =>

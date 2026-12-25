@@ -312,18 +312,10 @@ fn main() {
                 log::info!("Debug logging enabled from settings");
             }
 
-            // Start distros the user marked "Keep running"; start_distribution
-            // holds a keep-alive session for each of them.
-            let keep_alive = app_settings.keep_alive_distros.clone();
-            if !keep_alive.is_empty() {
-                std::thread::spawn(move || {
-                    for name in keep_alive {
-                        if let Err(e) = WslService::start_distribution(&name, None) {
-                            log::warn!("Could not keep '{}' running: {}", name, e);
-                        }
-                    }
-                });
-            }
+            // Keep-alive never starts a stopped distribution: the toggle only
+            // records the preference, and running distributions pick up their
+            // hidden session through the distribution-list reconcile and after
+            // an explicit start.
 
             // Create initial tray menu (skip WSL query to avoid blocking startup)
             let menu = build_tray_menu(app.handle(), true)?;
@@ -453,7 +445,7 @@ fn main() {
                 // Only the main window follows the tray / close preference.
                 // Auxiliary windows (Docker) close normally.
                 if window.label() != "main" {
-                    docker::stop_all_stats_streams();
+                    docker::stop_all_streams();
                     docker::clear_docker_window_target();
                     return;
                 }
@@ -611,14 +603,36 @@ fn main() {
             // Docker commands
             docker::docker_container_action,
             docker::docker_container_logs,
+            docker::docker_container_create,
+            docker::docker_container_preview,
+            docker::docker_container_update,
+            docker::docker_container_rename,
+            docker::docker_container_console,
             docker::docker_snapshot,
             docker::docker_stats_start,
             docker::docker_stats_stop,
+            docker::docker_logs_start,
+            docker::docker_logs_stop,
             docker::docker_remove_image,
             docker::docker_prune_images,
+            docker::docker_volume_create,
             docker::docker_remove_volume,
             docker::docker_prune_volumes,
+            docker::docker_network_create,
             docker::docker_remove_network,
+            docker::docker_image_pull_start,
+            docker::docker_image_pull_stop,
+            docker::docker_system_df,
+            docker::docker_prune_system,
+            docker::docker_compose_read,
+            docker::docker_compose_save,
+            docker::docker_compose_delete,
+            docker::docker_compose_action,
+            docker::docker_compose_logs_start,
+            docker::docker_engine_config_get,
+            docker::docker_engine_config_save,
+            docker::docker_engine_restart,
+            docker::docker_registry_login,
             docker::open_docker_window,
             docker::docker_window_target,
         ])
@@ -626,7 +640,7 @@ fn main() {
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             if let tauri::RunEvent::Exit = event {
-                docker::stop_all_stats_streams();
+                docker::stop_all_streams();
                 keepalive::release_all();
             }
         });

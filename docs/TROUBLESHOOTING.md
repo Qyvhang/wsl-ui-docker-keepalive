@@ -1682,9 +1682,102 @@ A distribution whose engine is unreachable is polled every two minutes instead o
 
 ---
 
+## Issue #36: Creating a container fails, or the name stays taken after a failed create
+
+### Symptoms
+- The Create container dialog shows an error under the command preview (for example `invalid bind source: 'srv/app'`, `invalid container port: '0'`, `too much command text`) and the **Create** button stays disabled.
+- A create fails with something like `executable file not found` from Docker, and a retry then fails with `Conflict. The container name '/web' is already in use`.
+- A container starts but a mounted path appears empty, even though the folder exists on Windows.
+
+### Root Cause
+The form is translated into a single `docker run` argument vector, and the app refuses to run anything it cannot express safely:
+- values that start with `-` would be read as further Docker options, so they are rejected in name, path, user and size fields (arguments after `--` are exempt, because the CLI stops parsing options there);
+- mount paths cannot contain `,` or `=` — those are the separators inside `--mount type=bind,source=…,target=…`;
+- an IPv6 host address has to be bracketed (`[::1]:8080:80/tcp`) or the CLI splits it on the wrong colons;
+- the whole command must fit the Windows command-line limit, so a form carrying hundreds of long environment values is refused with a byte-based message instead of failing inside `CreateProcess`.
+
+The empty-mount and name-conflict cases come from the same source: a container that was created but could not start still holds its name, and `docker run` is not `--rm`. A mounted folder that exists on Windows is not automatically the same path inside the distribution: from WSL it lives under `/mnt/c/…`.
+
+### Diagnosis
+- Read the message under **Command preview** — it is produced by the same code that builds the command, so it names the field that is wrong.
+- `docker ps -a` (or the Containers tab) for a stopped container holding the name.
+- Inside the distribution: `ls /mnt/c/<path>` to confirm the bind source actually exists there.
+
+### Solution
+Fix the named field and retry; if the name is held by a container that never started, delete that container from the Containers tab first. The app deliberately does not pass `--rm`, so a failed create stays visible and deletable rather than vanishing. For bind mounts, use the in-distro path (`/mnt/c/Users/you/project`), not the Windows one (`C:\Users\you\project`).
+
+### Files Changed
+- `src-tauri/src/docker.rs`: `build_create_args` and its validators, with the injection matrix and boundary tests.
+- `src/components/DockerPage.tsx`: create dialog, inline port errors, per-field messages surfaced from the backend.
+- `src/services/dockerService.ts`: argument-deserialisation failures now report as `invalidArgument` rather than `commandFailed`.
+
+### Related
+- Design: `docs/plans/2026-12-24-docker-management-design.md` §5.1.
+- In-app: **Help → Docker**.
+
+---
+
+## Issue #37: A Compose stack disappears from the list, or a rejected save changed the file
+
+### Symptoms
+- A stack that was just written with **New stack** is not listed until it has been started once.
+- After **Save** reports a compose error, the stack's definition no longer contains what was there before the edit.
+- A stack is listed with the caption **Saved, not started yet**.
+- A database started from a template cannot be reached from another machine on the LAN, only from the Windows host.
+
+### Root Cause
+- The stack list used to be derived only from container labels (`com.docker.compose.project`), and those labels exist only after `docker compose up`. A definition that had never been run had no containers to be found through.
+- Save wrote the new YAML straight onto `~/.wsl-ui/compose/<project>/docker-compose.yaml` and only then ran `docker compose config`, so an invalid edit replaced a working file with a broken one — and Stop, Restart and Delete run against that file.
+- The templates publish the example service on every interface (`"5432:5432"`), which with the placeholder password in the same file means any host on the network can try to log in.
+
+### Diagnosis
+- `ls ~/.wsl-ui/compose` inside the distribution: a directory there is a saved stack whether or not `docker ps` shows its containers.
+- `docker compose -p <project> -f ~/.wsl-ui/compose/<project>/docker-compose.yaml config` prints the resolved file and the error with line numbers.
+- `docker compose -p <project> ls` (v2 only) lists projects the engine knows about, which is a different set from the files on disk.
+
+### Solution
+The app now lists the saved definitions from the snapshot itself, so a stack appears the moment it is written and is captioned **Saved, not started yet** until it runs. Saving writes to `<file>.wsl-ui-tmp`, validates *that* with `docker compose config --quiet`, and only then moves it into place; a rejected save leaves the previous file untouched and deletes the temporary one. Template port mappings bind to `127.0.0.1` — replace `127.0.0.1:5432:5432` with `5432:5432` (or a specific address) deliberately, after changing the placeholder password.
+
+### Files Changed
+- `src-tauri/src/docker.rs`: `SNAPSHOT_SCRIPT` `@@STACKS` section, `parse_stacks_section`, `compose_save` (temp file → validate → `mv`).
+- `src/components/DockerComposePanel.tsx`: stack list merges saved projects with running ones, loopback template ports.
+- `src/store/dockerStore.ts`, `src/types/docker.ts`: `composeProjects` carried from the snapshot, kept when the engine is unavailable.
+
+### Related
+- Design: `docs/plans/2026-12-24-docker-management-design.md` §6 and §15.
+- Issue #35 (Docker not installed / daemon down) — the stack list and `daemon.json` editor stay usable in that state.
+
+---
+
 ## Template for New Issues
 
 ```markdown
+
+## Issue #38: Docker numbers do not change until Refresh is clicked
+
+### Symptoms
+- Container, image and volume counts update on their own, but the **disk usage** figures on the Engine tab stay at whatever they were when the tab was opened.
+- Slowing down or speeding up auto-refresh in Settings changes nothing in the Docker window.
+- After removing images or pruning, the reclaimable size still shows the old value.
+
+### Root Cause
+- `docker system df` was only ever run by the small refresh control on that card; nothing scheduled it.
+- The Docker window also had its own hard-coded cadence (10 s with containers running, 30 s idle, 120 s with no engine), so it did not read the polling settings at all.
+
+### Diagnosis
+- The Engine tab's disk card has its own refresh button; pressing it updates the figures immediately, which confirms the read works and only the scheduling was missing.
+- Settings → **Auto-Refresh** lists the intervals the app uses. The Docker window now appears there as **Docker Window**.
+
+### Solution
+The Docker window now takes its interval from Settings → Auto-Refresh (**Docker Window**), and adapts around it: about three times faster while containers are running, and much slower when the engine cannot be reached, because each tick is a WSL shell spawn. Disk usage is read as soon as the engine answers and then refreshed on that interval at half its rate. Turning Auto-Refresh off stops the polling but not the updates that come from events: regaining focus, becoming visible again, and every action the window takes itself still refresh it. `daemon.json` is deliberately *not* re-read on a timer — it is a file you may be editing, and replacing the editor's contents under the cursor is worse than a stale view.
+
+### Files Changed
+- `src/components/dockerRefresh.ts` (new): the cadence rules.
+- `src/components/DockerPage.tsx`, `src/DockerWindow.tsx`: intervals come from settings; the distro list follows the distribution interval.
+- `src/components/DockerEnginePanel.tsx`: automatic `system df` read and refresh.
+- `src/types/polling.ts`, `src-tauri/src/settings.rs`, `src-tauri/resources/default-settings.json`, `src/components/settings/PollingSettings.tsx`: the new `pollingIntervals.docker` setting.
+- `src/store/settingsStore.ts`, `src/hooks/useSettingsSync.ts`: a saved setting is broadcast so an already-open Docker window follows it.
+
 ## Issue #N: [Brief description]
 
 ### Symptoms

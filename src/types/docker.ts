@@ -81,6 +81,13 @@ export interface DockerSnapshot {
   images: DockerImage[];
   volumes: DockerVolume[];
   networks: DockerNetwork[];
+  /** Compose availability, detected inside the same snapshot invocation. */
+  compose?: ComposeTool;
+  /**
+   * Projects with a saved compose file, whether or not any of their containers
+   * exist yet. A stack that was written but never started has no labels to find.
+   */
+  composeProjects?: string[];
   /**
    * Resource lists this snapshot could not read. The lists that did answer
    * still describe the same engine, so a partial snapshot keeps them.
@@ -108,3 +115,116 @@ export type ContainerActionName = "start" | "stop" | "restart" | "remove" | "unp
 export type StatsEvent =
   | { type: "stats"; data: DockerContainerStats }
   | { type: "error"; data: DockerError };
+
+// ==================== Container creation ====================
+
+/** Mirrors `ContainerCreateSpec` and friends in `src-tauri/src/docker.rs`. The
+ * Rust side is the authority: it validates every field and builds the argv, so
+ * the UI cannot express a command the backend would refuse. */
+
+export type MountKind = "bind" | "volume" | "tmpfs";
+
+export type RestartPolicy = "no" | "always" | "unless-stopped" | "on-failure";
+
+export interface PortSpec {
+  containerPort: number;
+  hostPort?: number | null;
+  /** Bind the published port to one interface, e.g. 127.0.0.1. */
+  hostIp?: string | null;
+  protocol?: "tcp" | "udp" | "sctp" | null;
+}
+
+export interface MountSpec {
+  /** Host path for a bind, volume name for a volume, absent for tmpfs. */
+  source?: string | null;
+  target: string;
+  readOnly: boolean;
+  kind: MountKind;
+}
+
+export interface EnvSpec {
+  key: string;
+  value: string;
+}
+
+export interface ContainerCreateSpec {
+  image: string;
+  name: string;
+  restart?: string | null;
+  ports: PortSpec[];
+  mounts: MountSpec[];
+  env: EnvSpec[];
+  labels: EnvSpec[];
+  networks: string[];
+  networkAliases: string[];
+  command: string[];
+  entrypoint?: string | null;
+  workingDir?: string | null;
+  user?: string | null;
+  hostname?: string | null;
+  memory?: string | null;
+  memoryReservation?: string | null;
+  cpus?: string | null;
+  cpuset?: string | null;
+  privileged: boolean;
+  publishAll: boolean;
+  pullAlways: boolean;
+}
+
+// ==================== Container management ====================
+
+/** Fields `docker update` can change; ports, env and mounts are immutable. */
+export interface ContainerUpdateSpec {
+  restart?: string | null;
+  memory?: string | null;
+  memorySwap?: string | null;
+  cpus?: string | null;
+  cpuset?: string | null;
+}
+
+export interface NetworkCreateSpec {
+  name: string;
+  driver?: string | null;
+  subnet?: string | null;
+  gateway?: string | null;
+  ipRange?: string | null;
+  internal: boolean;
+  attachable: boolean;
+  ipv6: boolean;
+  labels: EnvSpec[];
+}
+
+export interface DiskUsageEntry {
+  /** images | containers | volumes | buildCache */
+  kind: string;
+  total: number;
+  active: number;
+  size: number;
+  reclaimable: number;
+}
+
+export interface DockerDiskUsage {
+  entries: DiskUsageEntry[];
+  totalSize: number;
+  totalReclaimable: number;
+}
+
+export type PullEvent =
+  | { type: "line"; data: string }
+  | { type: "done" }
+  | { type: "error"; data: DockerError };
+
+export type LogsEvent =
+  | { type: "line"; data: string }
+  | { type: "done" }
+  | { type: "error"; data: DockerError };
+
+export interface ComposeTool {
+  available: boolean;
+  legacy: boolean;
+  version: string | null;
+}
+
+// ==================== Compose ====================
+
+export type ComposeActionName = "up" | "down" | "restart" | "stop" | "pull";

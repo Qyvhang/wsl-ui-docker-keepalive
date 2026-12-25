@@ -8,25 +8,39 @@ import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { DockerPage } from "./components/DockerPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { distroListIntervalMs } from "./components/dockerRefresh";
 import { useLocaleSync } from "./hooks/useLocaleSync";
+import { useSettingsSync } from "./hooks/useSettingsSync";
 import { dockerService } from "./services/dockerService";
 import { useDistroStore } from "./store/distroStore";
 import { useDockerStore } from "./store/dockerStore";
+import { useSettingsStore } from "./store/settingsStore";
 
 export function DockerWindow() {
   useLocaleSync({ ensureSettings: true });
+  // The refresh cadences below come from Settings → Polling, and this window outlives the
+  // moment they were last saved: without following the broadcast, an open Docker window
+  // would keep the intervals it read when it opened.
+  useSettingsSync();
   const fetchDistros = useDistroStore((s) => s.fetchDistros);
+  const distroIntervalMs = distroListIntervalMs(
+    useSettingsStore((s) => s.settings.pollingIntervals.distros),
+    useSettingsStore((s) => s.settings.pollingEnabled),
+  );
 
   // This window does not render App, so keep its distro list fresh itself.
-  // The 5s poll only ticks while the window is visible (a hidden window still
-  // gets `distro-state-changed` events, and the card-selection handler
+  // The tick only runs while polling is on and the window is visible (a hidden
+  // window still gets `distro-state-changed` events, and the card-selection handler
   // refreshes the list before applying a distro anyway).
   useEffect(() => {
     const refresh = () => void fetchDistros(true);
     refresh();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
-    }, 5000);
+    const timer =
+      distroIntervalMs === null
+        ? null
+        : window.setInterval(() => {
+            if (document.visibilityState === "visible") refresh();
+          }, distroIntervalMs);
     window.addEventListener("focus", refresh);
     // `visibilitychange` fires on both hide and show; only the show direction
     // needs an immediate list refresh.
@@ -36,12 +50,12 @@ export function DockerWindow() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     const unlisten = listen("distro-state-changed", refresh);
     return () => {
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       void unlisten.then((fn) => fn());
     };
-  }, [fetchDistros]);
+  }, [fetchDistros, distroIntervalMs]);
 
   useEffect(() => {
     let disposed = false;

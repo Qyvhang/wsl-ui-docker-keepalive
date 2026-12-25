@@ -12,7 +12,9 @@ export default defineConfig(async () => ({
     globals: true,
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
-    include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    // scripts/*.test.mjs covers the CI review tooling, whose path-parsing and
+    // budget rules have bitten once and cannot be tested from the app sources.
+    include: ["src/**/*.{test,spec}.{ts,tsx}", "scripts/**/*.test.mjs"],
     exclude: ["src/test/e2e/**", "node_modules/**"],
   },
 
